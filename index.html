@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🎭 模擬公聽會 AI 引導員</title>
+  <!-- 引入 Google Fonts Noto Sans TC 與 Outfit -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 頂部導覽列 -->
+  <header class="app-header">
+    <div class="header-logo">
+      <span class="logo-emoji">🎭</span>
+      <h1>模擬公聽會 <span class="subtitle">AI 引導員</span></h1>
+    </div>
+    <div class="header-actions">
+      <span id="api-status-badge" class="badge badge-warning">⚠️ 請先設定 API 金鑰</span>
+      <button id="btn-open-settings" class="btn btn-icon" title="教師設定">
+        <span class="icon-gear">⚙️</span> 教師設定
+      </button>
+    </div>
+  </header>
+
+  <!-- 主容器 -->
+  <main class="app-container">
+
+    <!-- 步驟 1: 選擇議題畫面 -->
+    <section id="screen-issue" class="screen active">
+      <div class="welcome-banner">
+        <h2>歡迎來到環境議題模擬公聽會！</h2>
+        <p class="welcome-lead">我是你的 AI 引導員。今天我們要探討一些重要的環境選擇題。請看看以下五個公聽會議題，點選卡片或輸入編號告訴我你想參加哪一場：</p>
+      </div>
+
+      <!-- 議題卡片網格 -->
+      <div id="issue-grid" class="issue-grid">
+        <!-- 議題卡片會由 JS 動態生成 -->
+      </div>
+
+      <!-- 快捷輸入區 (適合觸控或鍵盤輸入數字) -->
+      <div class="quick-input-bar">
+        <label for="issue-number-input">或者，在此輸入議題編號 (1-5)：</label>
+        <div class="input-group">
+          <input type="number" id="issue-number-input" min="1" max="5" placeholder="輸入數字">
+          <button id="btn-submit-issue-num" class="btn btn-primary">確定</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 步驟 2: 選擇角色畫面 -->
+    <section id="screen-role" class="screen">
+      <div class="screen-header">
+        <button class="btn-back btn-back-to-issue">⬅️ 重新選擇議題</button>
+        <h2>選擇你的扮演角色</h2>
+        <div id="selected-issue-preview" class="selected-preview-box">
+          <!-- 顯示目前選定的議題資訊 -->
+        </div>
+        <p class="role-lead">這場公聽會有哪些人關心呢？請選擇一個你想扮演的角色，來替他們發聲：</p>
+      </div>
+
+      <!-- 角色卡片網格 -->
+      <div id="role-grid" class="role-grid">
+        <!-- 角色卡片會由 JS 動態生成 -->
+      </div>
+    </section>
+
+    <!-- 步驟 3: 對話引導畫面 -->
+    <section id="screen-chat" class="screen">
+      <div class="chat-layout">
+        
+        <!-- 左側/上方：議題與角色狀態面板 -->
+        <aside class="chat-sidebar">
+          <div class="sidebar-block">
+            <h3>目前議題</h3>
+            <h4 id="chat-issue-title">---</h4>
+            <p id="chat-issue-desc" class="muted-text">---</p>
+          </div>
+          
+          <div class="sidebar-block">
+            <h3>你扮演的角色</h3>
+            <div id="chat-role-badge" class="role-display-badge">---</div>
+            <p id="chat-role-desc" class="muted-text">---</p>
+          </div>
+
+          <!-- 進度追蹤器 -->
+          <div class="sidebar-block progress-block">
+            <h3>引導進度</h3>
+            <ul class="progress-steps">
+              <li id="step-node-intro" class="progress-node active">
+                <span class="node-dot">1</span> 角色身分與立場
+              </li>
+              <li id="step-node-q1" class="progress-node">
+                <span class="node-dot">2</span> 立場與理由 (Q1)
+              </li>
+              <li id="step-node-q2" class="progress-node">
+                <span class="node-dot">3</span> 面對質疑 (Q2)
+              </li>
+              <li id="step-node-q3" class="progress-node">
+                <span class="node-dot">4</span> 尋求折衷共識 (Q3)
+              </li>
+              <li id="step-node-end" class="progress-node">
+                <span class="node-dot">5</span> 任務圓滿完成
+              </li>
+            </ul>
+          </div>
+
+          <button id="btn-restart-flow" class="btn btn-outline btn-full-width">🔄 重新開始此角色</button>
+          <button id="btn-exit-to-main" class="btn btn-outline btn-full-width" style="margin-top: 0.5rem; background-color: #f7fafc; border-color: #cbd5e0; color: #4a5568;">🏠 離開 (重新選擇議題)</button>
+        </aside>
+
+        <!-- 右側/下方：聊天對話視窗 -->
+        <div class="chat-main">
+          <!-- 聊天訊息歷史區 -->
+          <div id="chat-messages" class="chat-messages">
+            <!-- 訊息由 JS 動態生成 -->
+          </div>
+
+          <!-- 思考提示卡區 -->
+          <div id="hint-card-container" class="hint-card-container">
+            <div class="hint-card">
+              <!-- 🎯 本階段核心回答任務 -->
+              <div id="hint-task-container" class="hint-task-container">
+                <div class="task-title">🎯 現在請回答：</div>
+                <p id="task-text">請等待 AI 引導員的提問...</p>
+              </div>
+              <div id="hint-separator" class="hint-separator"></div>
+              <div class="hint-title"><span class="hint-emoji">💡</span> 思考小提示：</div>
+              <p id="hint-text">請等待 AI 引導員的提問，這裡會出現幫助你想點子的線索喔！</p>
+            </div>
+          </div>
+
+          <!-- 輸入控制區 -->
+          <div class="chat-input-area">
+            <div class="input-container">
+              <textarea id="chat-input" placeholder="請在此輸入你的回答..." rows="2" disabled></textarea>
+              <button id="btn-send-message" class="btn btn-primary btn-send" disabled>
+                <span>發送</span> ➡️
+              </button>
+            </div>
+            <div class="chat-footer-tips">
+              * 請依據 AI 引導員的問題作答。一次只回答一個問題。
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 教師設定彈出視窗 (Modal) -->
+  <div id="settings-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>⚙️ 教師控制台</h2>
+        <button id="btn-close-settings" class="modal-close-btn">&times;</button>
+      </div>
+      
+      <div class="modal-body">
+        
+        <!-- 頁籤導覽 -->
+        <div class="tab-nav">
+          <button class="tab-btn active" data-tab="tab-api">🔑 Gemini API 金鑰</button>
+          <button class="tab-btn" data-tab="tab-issues">📚 議題與角色管理</button>
+          <button class="tab-btn" data-tab="tab-backup">💾 資料備份與還原</button>
+        </div>
+
+        <!-- 頁籤內容 1: API Key 設定 -->
+        <div id="tab-api" class="tab-pane active">
+          <div class="form-group">
+            <label for="input-api-key">Gemini API Key：</label>
+            <input type="password" id="input-api-key" placeholder="請在此貼上您的 AI Studio API Key (AIzaSy...)">
+            <p class="form-help">本金鑰將**僅保存在您的本機瀏覽器內**（LocalStorage），不會上傳到任何伺服器，請放心使用。</p>
+          </div>
+          <div class="api-guide">
+            <h4>💡 如何免費取得 Gemini API Key？</h4>
+            <ol>
+              <li>前往 <a href="https://aistudio.google.com/" target="_blank" rel="noopener">Google AI Studio</a>。</li>
+              <li>使用您的 Google 帳號登入。</li>
+              <li>點擊左側選單（通常在左下角或左側欄）的 <strong>"Get API key"</strong> 🔑 按鈕。</li>
+              <li>點擊 <strong>"Create API key"</strong>，並複製該金鑰。</li>
+              <li>將金鑰貼回上方輸入框，並點擊下方的「儲存設定」。</li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- 頁籤內容 2: 議題管理 -->
+        <div id="tab-issues" class="tab-pane">
+          <div class="issue-editor-layout">
+            
+            <!-- 左側議題清單 -->
+            <div class="issue-list-sidebar">
+              <div class="sidebar-header">
+                <h4>議題清單</h4>
+                <button id="btn-add-issue" class="btn btn-sm btn-primary">+ 新增議題</button>
+              </div>
+              <ul id="editor-issue-list" class="editor-item-list">
+                <!-- 議題列表由 JS 生成 -->
+              </ul>
+            </div>
+
+            <!-- 右側編輯表單 -->
+            <div class="issue-editor-form-pane">
+              <div id="no-issue-selected-placeholder" class="form-placeholder">
+                <p>請從左側選擇一個議題進行編輯，或點擊「新增議題」。</p>
+              </div>
+              
+              <form id="issue-edit-form" class="issue-edit-form hidden">
+                <input type="hidden" id="edit-issue-id">
+                
+                <div class="form-group">
+                  <label for="edit-issue-title">議題標題：</label>
+                  <input type="text" id="edit-issue-title" required>
+                </div>
+
+                <div class="form-group">
+                  <label for="edit-issue-type">分類標籤 (例如：都會、河川)：</label>
+                  <input type="text" id="edit-issue-type" placeholder="都會開發">
+                </div>
+
+                <div class="form-group">
+                  <label for="edit-issue-desc">核心問題與國小生故事化簡介：</label>
+                  <textarea id="edit-issue-desc" rows="4" required placeholder="用國小高年級生能理解的語言描述此議題與真實案例..."></textarea>
+                </div>
+
+                <hr class="form-divider">
+                
+                <div class="role-editor-section">
+                  <div class="role-section-header">
+                    <h4>角色設定 (最多 4 個)</h4>
+                    <button type="button" id="btn-add-role" class="btn btn-sm btn-outline">+ 增加角色</button>
+                  </div>
+                  
+                  <div id="editor-role-container" class="editor-role-container">
+                    <!-- 角色編輯區塊由 JS 動態生成 -->
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button type="button" id="btn-save-issue" class="btn btn-primary">儲存此議題</button>
+                  <button type="button" id="btn-delete-issue" class="btn btn-danger">刪除此議題</button>
+                </div>
+              </form>
+
+            </div>
+
+          </div>
+        </div>
+
+        <!-- 頁籤內容 3: 備份與還原 -->
+        <div id="tab-backup" class="tab-pane">
+          <div class="backup-actions">
+            <div class="backup-card">
+              <h4>💾 匯出教學包</h4>
+              <p>將您目前所有的自訂議題與角色設定（包含各專家的參考資料與金鑰）匯出成一個 JSON 檔案，方便下載備份或分享給其他老師。</p>
+              <button id="btn-export-config" class="btn btn-outline">匯出為 .json 檔案</button>
+            </div>
+            
+            <div class="backup-card">
+              <h4>📂 匯入教學包</h4>
+              <p>讀取從其他老師或電腦匯出的 .json 設定檔。這會覆蓋您目前瀏覽器中的議題設定喔！</p>
+              <div class="file-upload-wrapper">
+                <input type="file" id="input-import-file" accept=".json">
+              </div>
+            </div>
+
+            <div class="backup-card card-warning">
+              <h4>🔄 重設平台</h4>
+              <p>清空所有自訂的議題與金鑰，並還原成系統預設的「五大台灣真實環境議題」。本操作不可還原！</p>
+              <button id="btn-reset-default" class="btn btn-danger">還原系統預設值</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="modal-footer">
+        <button id="btn-save-settings" class="btn btn-primary">確認並儲存</button>
+        <button id="btn-cancel-settings" class="btn btn-outline">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

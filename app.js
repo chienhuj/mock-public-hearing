@@ -1,0 +1,1264 @@
+/* ==========================================================================
+   ⚙️ 模擬公聽會平台核心邏輯 (app.js)
+   功能：UI 畫面切換、教師控制台 LocalStorage 讀寫、Gemini API 串接、引導狀態機
+   ========================================================================== */
+
+// 預設 5 大台灣真實環境議題資料
+const DEFAULT_ISSUES = [
+  {
+    id: "issue-1",
+    type: "都會開發",
+    title: "老樹公園改建商場案",
+    desc: "市中心的百年老樹公園，是否要砍樹改建成「地下停車場與大型商場」？\n\n【真實案例連結】類似台中火力發電廠與都更綠地爭議。我們希望生活與交通更方便（用電、停車），但也希望擁有健康的空氣和老樹綠地。當兩者衝突時，該怎麼選擇？",
+    roles: [
+      {
+        id: "gov",
+        name: "政府機關 (交通局)",
+        avatar: "🏢",
+        intro: "你是政府機關代表。你的任務是推動都市建設、解決市區停車位不足的問題，並提振地方經濟，所以你通常支持此開發案。",
+        refData: "本局評估：該區假日塞車嚴重，引進商場能帶來稅收，地下停車場可提供500個車位。承諾開發會進行環境監測，並在屋頂綠化。",
+        hints: {
+          q1: "你可以強調：商場與停車場能解決什麼生活問題？帶來什麼好處？",
+          q2: "如果環保團體抗議「砍老樹會讓空氣變差、失去綠地」，你可以怎麼用都市繁榮或補償措施回應？",
+          q3: "為了讓反對者接受，你是否願意退讓（例如：少蓋一層商場、保留部分最老的大樹）？"
+        }
+      },
+      {
+        id: "res",
+        name: "在地居民",
+        avatar: "🏠",
+        intro: "你是在地居民代表。居民意見可能分裂，但你更在乎社區安寧、孩子的遊戲空間以及停車便利性。此處假設你擔心失去綠地。",
+        refData: "社區居民發言：我們每天晚上都在這裡散步，老樹有我們三代的記憶。如果改建，工程噪音會維持兩年，以後塞車與廢氣會更嚴重。",
+        hints: {
+          q1: "想一想：老樹公園對你的家庭和鄰里有什麼不可取代的價值？",
+          q2: "如果開發業者說「會給你金錢補償，且以後逛街更方便」，你會怎麼拒絕或回應？",
+          q3: "你願意做出什麼妥協？（例如：同意蓋地下停車場，但地面上必須「完全保留老樹與公園」，不蓋商場）"
+        }
+      },
+      {
+        id: "dev",
+        name: "開發業者",
+        avatar: "👷",
+        intro: "你是開發商代表。你的任務是帶動地方就業與商機，並為投資人賺取合理利潤，因此你強力支持這個開發案。",
+        refData: "業者提案：預計投資10億元，創造500個工作機會。會使用最新綠建築技術，將對老樹的傷害降到最低，並引進特色商家。",
+        hints: {
+          q1: "想想看：蓋大商場能給地方帶來什麼工作機會與商機？",
+          q2: "面對居民擔心「噪音、塞車和環境被破壞」，你會承諾用什麼技術或回饋方案來說服他們？",
+          q3: "為了能順利動工，你願意在利潤或設計上做什麼讓步？（例如：減少一半的商場範圍、或是出資把老樹移植到新公園）"
+        }
+      },
+      {
+        id: "ngo",
+        name: "環保團體",
+        avatar: "🌳",
+        intro: "你是環保團體代表。你的使命是保護大自然、保留都市的綠肺，並維護老樹的生存權，因此你強烈反對這個開發案。",
+        refData: "環團聲明：這些老樹是都市的「綠肺」，能吸收二氧化碳、降低氣溫。砍掉它們改蓋水泥商場是退步的作法，且樹木移植存活率極低。",
+        hints: {
+          q1: "你可以提出：這座老樹公園在自然生態（吸收碳排放、降溫、鳥類棲地）上有什麼重要性？",
+          q2: "如果政府和業者向你保證「移植老樹到其他地方補種」，你會如何質疑他們的說法？",
+          q3: "你有什麼折衷的替代方案？（例如：不蓋停車場，改用綠能巴士接駁；或是尋找其他閒置的荒地蓋商場，不碰公園）"
+        }
+      }
+    ]
+  },
+  {
+    id: "issue-2",
+    type: "河川保育",
+    title: "泥土河岸的水泥高堤防案",
+    desc: "為了防範颱風淹水，是否要把天然的泥土河岸全部鋪上「高聳的水泥堤防」？\n\n【真實案例連結】類似南投烏溪雙冬堤防改善工程與集水區解編爭議。蓋水泥堤防能給人類安全（防水災），但會讓河裡的魚蝦螃蟹失去泥土與草地的家。我們該怎麼辦？",
+    roles: [
+      {
+        id: "gov",
+        name: "政府機關 (水利局)",
+        avatar: "🏢",
+        intro: "你是水利局官員。你的最高職責是保護人民的生命財產安全，防止颱風來時洪水氾濫淹沒農田與住家，所以你主張興建水泥堤防。",
+        refData: "水利局數據：該河段近十年發生過三次大水災，造成數千萬元損失。蓋防洪堤防是最快、最有效的工程手段，能確保百年不淹水。",
+        hints: {
+          q1: "想一想：萬一發生大淹水，人民的房子和農田會受到什麼嚴重的損失？",
+          q2: "如果環團挑戰你「水泥堤防會把自然生態封死，像住進監牢」，你會如何說明安全比景觀更重要？",
+          q3: "你願意做出什麼工程上的退讓？（例如：不蓋全水泥，改用半生態的「疊石工法」，或是保留一段生態緩衝區）"
+        }
+      },
+      {
+        id: "res",
+        name: "在地居民 (農民)",
+        avatar: "🌾",
+        intro: "你是在河川附近耕作的農民。你既害怕淹水讓辛苦種的菜泡湯，又擔心水泥堤防阻斷了你取用河水灌溉的通道。",
+        refData: "農民心聲：淹水一次，我們一年就白幹了。但如果蓋了三公尺高的水泥牆，我們就看不到河，也無法引水灌溉了，河邊的青蛙也都不見了。",
+        hints: {
+          q1: "身為農民，水災對你的生計有什麼致命影響？",
+          q2: "如果環團說「不要蓋水泥堤防，把地讓給河水淹」，你要如何表達你對財產安全的渴望與兩難？",
+          q3: "你覺得什麼方案對你最好？（例如：支持蓋防洪工程，但必須留有階梯方便灌溉，且儘量多用自然石塊而非水泥牆）"
+        }
+      },
+      {
+        id: "dev",
+        name: "工程營造業者",
+        avatar: "👷",
+        intro: "你是工程營造商。你支持政府發包這項防洪工程，這能為你的員工帶來工作，你希望用專業的工程技術來解決水患。",
+        refData: "工會發言：工程預計僱用在地工人50名。我們會採用最堅固的鋼筋混凝土，保證三十年不漏水，並在堤防外圍彩繪美化。",
+        hints: {
+          q1: "想想看：這項大型防洪工程能提供當地人什麼工作機會？專業的工程技術如何保護大家？",
+          q2: "若有人指責你們「只想要賺工程錢，不在乎河川死活」，你要如何用安全施工與工程品質來回應？",
+          q3: "你們能否主動提出改善設計？（例如：設計親水階梯、鋪設生態防砂壩，讓魚類有魚道可以往上游）"
+        }
+      },
+      {
+        id: "ngo",
+        name: "生態保育協會",
+        avatar: "🐸",
+        intro: "你是生態保育學家。你強烈反對把天然河岸全部封上水泥，因為這會阻斷水陸生態的連結，讓魚蝦、兩棲類和水鳥滅絕。",
+        refData: "研究報告：水泥化會使河川自我淨化能力喪失，水質惡化。烏溪有珍貴的台灣副細鯽，一旦岸邊水泥化，牠們就無法產卵繁殖。",
+        hints: {
+          q1: "從生態角度出發，天然的泥土與草地河岸，對河裡的生物有什麼特別重要的作用？",
+          q2: "如果政府官員挑戰你「如果不蓋水泥牆，淹水死人你要負責嗎？」，你會怎麼以「自然滯洪、與水共存」的綠色思維回應？",
+          q3: "你願意提出什麼替代案？（例如：把部分危險區域蓋防護，但其他地方退縮堤防，改建成森林滯洪公園，讓河水有地方宣洩）"
+        }
+      }
+    ]
+  },
+  {
+    id: "issue-3",
+    type: "山林開發",
+    title: "國家公園觀光纜車案",
+    desc: "為讓老人與小孩也能欣賞高山美景，是否要在國家公園興建「高山觀光纜車」？\n\n【真實案例連結】類似南投名間焚化場興建爭議與龍崎掩埋場案。大家想看美景、處理垃圾或繁榮地方，但在珍貴的自然保留區進行大型工程，會對地質與動物造成不可逆的破壞。我們該妥協嗎？",
+    roles: [
+      {
+        id: "gov",
+        name: "國家公園管理處",
+        avatar: "🏢",
+        intro: "你是國家公園的官員。你需要在「保護生態環境」與「推廣平權觀光（讓所有人都能親近大自然）」之間取得平衡。",
+        refData: "官方評估：高山步道陡峭，目前只有年輕體壯者能登頂。纜車能提供無障礙環境，且纜車運量大、能集中管理垃圾，減少地表踩踏。",
+        hints: {
+          q1: "想一想：高山纜車如何幫助行動不便的老人、輪椅族或小朋友欣賞國家公園的美景？",
+          q2: "如果環團挑戰你「纜車塔柱會破壞原始森林、打擾黑熊」，你會怎麼承諾做好環評與限制乘客人數？",
+          q3: "你願意退讓什麼？（例如：限制纜車營運時間，且「不興建山頂大型遊客中心與旅館」，維持山頂原始風貌）"
+        }
+      },
+      {
+        id: "res",
+        name: "在地原住民/居民",
+        avatar: "🏹",
+        intro: "你是在地居民代表。這座高山可能是你們部族的傳統聖山。你既希望觀光客來能改善部落生計，又害怕聖山神聖性被踐踏、環境被弄髒。",
+        refData: "部落大會決議：高山是祖靈居住的地方。開放纜車會讓每天有上千人上山，垃圾和污水會污染水源，但年輕人確實需要留在部落工作的機會。",
+        hints: {
+          q1: "對你們而言，這座聖山與環境有什麼文化傳承上的意義？",
+          q2: "如果業者說「會給部落豐厚的回饋金與工作機會」，你會怎麼表達保護文化與生活的底線？",
+          q3: "你可以提出什麼合作折衷方案？（例如：同意蓋纜車，但「營運權與導覽必須由部落主導」，並嚴格限制每天的登山客總量）"
+        }
+      },
+      {
+        id: "dev",
+        name: "觀光開發集團",
+        avatar: "👷",
+        intro: "你是觀光業代表。你認為台灣擁有世界級的高山景觀，蓋纜車可以包裝成國際觀光亮點，帶動龐大的住宿與餐飲商機。",
+        refData: "商業企劃：預估年遊客量達50萬人次，可帶動周邊部落產值5億元。會引進瑞士最先進的安全纜車系統，施工期不使用重型機具。",
+        hints: {
+          q1: "想想看：國際觀光的亮點，能為當地的商家、餐飲與住宿業者帶來什麼經濟價值？",
+          q2: "面對環團質疑「施工會造成山坡地土石流」，你要如何強調你們會使用最新的安全工程與綠色工法？",
+          q3: "為了環保，你願意做出什麼妥協？（例如：減少纜車支柱的數量、不蓋山頂商場，甚至撥出一定比例門票收入做為「生態保育基金」）"
+        }
+      },
+      {
+        id: "ngo",
+        name: "山林保護聯盟",
+        avatar: "🐻",
+        intro: "你是環保團體代表。你強烈反對在國家公園內動工蓋纜車，這會造成大片檜木林被砍伐，且地質敏感區蓋纜車有安全疑慮。",
+        refData: "調查報告：預定路線會穿過瀕危「台灣黑熊」與「帝雉」的棲地。高山地質破碎，地震或豪雨極易造成塔柱崩塌，非常危險。",
+        hints: {
+          q1: "你能舉出哪些地質危險性（如土石流），或生態破壞（干擾野生動物、砍伐珍貴老樹）的具體理由？",
+          q2: "如果官員說「坐纜車比大家自己爬山製造的垃圾更容易集中處理」，你會怎麼反駁這種說法？",
+          q3: "你有什麼折衷點子？（例如：改為輔導部落發展「低碳生態導覽小巴」，或是只在山腳下進行虛擬實境(VR)的高山美景體驗）"
+        }
+      }
+    ]
+  },
+  {
+    id: "issue-4",
+    type: "鄉鎮開發",
+    title: "農地鋪設太陽能板案",
+    desc: "為了增加農村收入與綠能發電，是否允許在優良農田上「鋪設大面積太陽能光電板」？\n\n【真實案例連結】類似苗栗灣寶農民戰役與高鐵興建水雉搶救事件。農民耕作辛苦且收入不穩定，蓋光電板能帶來穩定二十年的租金，但也意味著優良的糧食農地將會消失，且可能影響周邊鳥類（如水雉）生存。該如何拿捏？",
+    roles: [
+      {
+        id: "gov",
+        name: "政府機關 (能源局)",
+        avatar: "🏢",
+        intro: "你是能源局官員。你的目標是配合國家的減碳政策，在限期內提高太陽能等綠色能源的比例，減少燒煤發電以改善空氣品質。",
+        refData: "政策目標：國家計劃於2030年綠能達到30%。平地光電效率最高，若能利用部分農地發電，能快速減少對火力發電廠的依賴，減少PM2.5。",
+        hints: {
+          q1: "綠色能源（不用燒煤發電）對於改善全台灣的空氣品質、對抗地球暖化有什麼關鍵幫助？",
+          q2: "如果農業團體抗議「農地都拿去發電，大家以後要吃什麼？」，你會怎麼用減碳重要性與「農電共生」技術來回應？",
+          q3: "為了保護糧食安全，你願意做什麼政策退讓？（例如：規定只有「低生產力」或「受污染」的農地能蓋，優良農地絕對不准蓋）"
+        }
+      },
+      {
+        id: "res",
+        name: "在地老農民",
+        avatar: "🌾",
+        intro: "你是當地的老農夫。你耕作了一輩子，體力越來越差，兒子也到都市工作不願務農。租地給光電業者發電，能讓你得到穩定的退休生活費。",
+        refData: "農夫心聲：種稻一公頃一年賺不到十萬，還要看天吃飯。出租給光電板一年可以收三十萬租金，合約還簽二十年，這是我唯一的養老金啊！",
+        hints: {
+          q1: "身為辛勤但年邁的老農，光電板租金對你和家人的生活能提供什麼穩定的保障？",
+          q2: "如果環團和鄰近農民指責你「為了錢出賣土地，害四周農田的溫度上升、水質受熱影響」，你會怎麼訴說你務農的辛苦與無奈？",
+          q3: "你願意做什麼折衷？（例如：不把田全部鋪滿，只鋪四成，其餘面積維持種植，或跟其他農民合作綠色種植）"
+        }
+      },
+      {
+        id: "dev",
+        name: "綠能光電業者",
+        avatar: "👷",
+        intro: "你是太陽能光電公司代表。你主張開發綠能可以拯救地球，且給農民穩定的回饋。你支持透過高科技光電設備來活化農村經濟。",
+        refData: "投資說明：我們會採用最新的無毒太陽能模組，並承諾合約期滿後會將土地還原。我們也提供工作機會，讓當地青年回鄉協助維護設備。",
+        hints: {
+          q1: "光電投資能為沒落的農村帶來什麼樣的資金投入與青年就業機會？",
+          q2: "面對大家擔心「洗太陽能板的化學藥劑會污染農田和地下水」，你會怎麼以「純水清洗、保證無毒」的檢驗數據來回應？",
+          q3: "你願意配合做出什麼設計折衷？（例如：挑高太陽能板，讓下方可以繼續種植木耳、咖啡等耐陰作物，達成「農電共生」）"
+        }
+      },
+      {
+        id: "ngo",
+        name: "糧食安全與保育聯盟",
+        avatar: "🦆",
+        intro: "你是環保與農業團體代表。你主張土地是糧食的根本，大面積鋪設光電板會破壞農村景觀、使農地破碎化，並破壞如水雉等候鳥的棲地。",
+        refData: "研究指出：大面積反光板會干擾鳥類視線，使牠們誤撞受傷。且農地鋪設光電板後，土壤二十年照不到陽光，微生態將徹底死亡。",
+        hints: {
+          q1: "優良農田與健康的土壤，對於國家糧食自主（不依賴外國進口）和生態棲地有什麼不能被破壞的理由？",
+          q2: "如果老農民對你說「我不出租光電，連生活費都沒有，你來養我嗎？」，你會怎麼以「輔導精緻農業、提高稻穀收購價」回應？",
+          q3: "你的折衷方案是什麼？（例如：支持綠能，但光電板應該全部蓋在「屋頂、工廠屋頂、或高速公路旁」，而不是鋪在農地上）"
+        }
+      }
+    ]
+  },
+  {
+    id: "issue-5",
+    type: "海洋保育",
+    title: "離岸風力發電機案",
+    desc: "為了發展綠色發電，是否要在海岸線和海裡蓋滿「離岸風力發電機」？\n\n【真實案例連結】類似台江國家公園養蚵困境、海保法漁民抗議與台中港白海豚棲地爭議。風機施工的巨大噪音會讓瀕臨絕種的「中華白海豚」迷路，也會干擾漁民捕魚。我們該如何平衡綠能與海洋生態？",
+    roles: [
+      {
+        id: "gov",
+        name: "政府機關 (經濟部)",
+        avatar: "🏢",
+        intro: "你是經濟部代表。台灣有全世界最好的風場，發展海上風力發電是減少台灣燃煤發電、實現綠能轉型的關鍵戰略，因此你大力推動此開發。",
+        refData: "政府報告：海上風力穩定且強大，離岸風電可望替代一部核電廠的發電量。我們會要求業者在施工時使用防音氣泡幕，降低對海洋的干擾。",
+        hints: {
+          q1: "台灣四周環海，為什麼發展海上離岸風電是台灣減少燒煤、實現「綠能環保國」的最佳機會？",
+          q2: "如果漁民和環團向你抱怨「海豚被打擾、漁民沒活路」，你會怎麼以防噪技術（如氣泡幕）與漁業補償金來回應？",
+          q3: "你願意在政策上做什麼折衷？（例如：將風電場的位置「再往外海退縮5公里」，避開白海豚主要活動的沿岸保護區）"
+        }
+      },
+      {
+        id: "res",
+        name: "在地漁民代表",
+        avatar: "⛵",
+        intro: "你是世代在沿海捕魚、養蚵的漁民。海上架設巨大風機、海底鋪設電纜，會限制你們捕魚的範圍，且電磁波與噪音可能讓魚群消失。",
+        refData: "漁民陳情：風機基座佔據了我們傳統的漁場。施工時打樁的巨響，連魚都被嚇跑了，養蚵的竹架也被限制，這等於是要我們失業！",
+        hints: {
+          q1: "身為漁民，海洋對你們的生計、捕魚生活有什麼不可動搖的重要性？",
+          q2: "如果開發商對你說「我們會發放補償金，而且風機基座以後會變成人工魚礁、魚會變多」，你會怎麼表達對生計不確定性的擔憂？",
+          q3: "你願意接受的折衷條件是什麼？（例如：要求業者避開捕魚旺季施工，並在風場範圍內留出安全的通道讓漁船能進出與作業）"
+        }
+      },
+      {
+        id: "dev",
+        name: "風電開發外商",
+        avatar: "👷",
+        intro: "你是外國風電開發集團代表。你們帶來了世界領先的風電科技與數百億的投資，並希望能幫台灣實現綠能轉型，賺取合理的綠能收益。",
+        refData: "企業承諾：我們遵循國際最高的生態標準。會在打樁時使用最新的吸音防護技術，並願意出資協助當地漁港轉型，發展海上風光觀光業。",
+        hints: {
+          q1: "引進世界級的風電科技與資金，能為台灣的綠能產業與地方漁港轉型帶來什麼長期利益？",
+          q2: "面對環團指責你們「外國商人賺完錢就走，留下爛攤子給海洋」，你會怎麼用在地維護合約20年與環境監測報告來回應？",
+          q3: "為了降低生態與生計衝擊，你們願意配合做什麼調整？（例如：減少打樁次數、或與漁會合作，雇用漁船擔任警示船與環境監測船）"
+        }
+      },
+      {
+        id: "ngo",
+        name: "白海豚保護協會",
+        avatar: "🐬",
+        intro: "你是鯨豚保護學者。你極力抗議在台灣西部狹窄的白海豚通道上蓋滿風機。打樁的低頻噪音會震碎白海豚的耳膜，導致牠們死亡與滅絕。",
+        refData: "科學調查：中華白海豚在台灣只剩不到50隻。牠們靠聽覺回聲定位來覓食和生存。風機打樁高達160分貝，會對海豚造成毀滅性的傷害。",
+        hints: {
+          q1: "為什麼珍貴的中華白海豚（台灣特有亞種）對於維持台灣海洋生態的多樣性有不可磨滅的地位？",
+          q2: "如果官員說「不用風電，就要多燒煤，空氣污染也會害人得癌症」，你會怎麼以「綠能不該犧牲瀕危生態」的觀點回應？",
+          q3: "你的折衷方案是什麼？（例如：支持風電，但必須強制業者「只能在非黑潮與海豚繁殖期施工」，並由公正第三方全程監督防噪）"
+        }
+      }
+    ]
+  }
+];
+
+// 應用程式狀態變數
+let issues = [];
+let selectedIssue = null;
+let selectedRole = null;
+let currentStep = 'intro'; // 'intro', 'q1', 'q2', 'q3', 'end'
+let chatHistory = [];
+let apiKey = '';
+
+// ==========================================================================
+// 🚀 初始化與 LocalStorage 資料載入
+// ==========================================================================
+document.addEventListener('DOMContentLoaded', () => {
+  initData();
+  initDOM();
+  checkApiKeyStatus();
+  
+  // 嘗試還原先前對話狀態，若無則常規初始化議題列表
+  const restored = restoreChatState();
+  if (!restored) {
+    renderIssues();
+  }
+});
+
+// 初始化資料 (嘗試從 LocalStorage 載入，若無則使用預設)
+function initData() {
+  const savedIssues = localStorage.getItem('hearing_issues');
+  if (savedIssues) {
+    try {
+      issues = JSON.parse(savedIssues);
+    } catch (e) {
+      console.error("載入 LocalStorage 議題失敗，使用預設值", e);
+      issues = [...DEFAULT_ISSUES];
+    }
+  } else {
+    issues = [...DEFAULT_ISSUES];
+    localStorage.setItem('hearing_issues', JSON.stringify(issues));
+  }
+
+  // 載入 API Key
+  apiKey = (localStorage.getItem('gemini_api_key') || '').trim();
+}
+
+// ==========================================================================
+// 🖥️ UI 元素初始化與事件綁定
+// ==========================================================================
+let dom = {};
+
+function initDOM() {
+  dom = {
+    // 畫面區
+    screenIssue: document.getElementById('screen-issue'),
+    screenRole: document.getElementById('screen-role'),
+    screenChat: document.getElementById('screen-chat'),
+    
+    // 列表區
+    issueGrid: document.getElementById('issue-grid'),
+    roleGrid: document.getElementById('role-grid'),
+    
+    // 快捷輸入
+    issueNumInput: document.getElementById('issue-number-input'),
+    btnSubmitIssueNum: document.getElementById('btn-submit-issue-num'),
+    
+    // 角色選擇返回鈕與預覽區
+    btnBackToIssue: document.querySelector('.btn-back-to-issue'),
+    selectedIssuePreview: document.getElementById('selected-issue-preview'),
+    
+    // 聊天室
+    chatIssueTitle: document.getElementById('chat-issue-title'),
+    chatIssueDesc: document.getElementById('chat-issue-desc'),
+    chatRoleBadge: document.getElementById('chat-role-badge'),
+    chatRoleDesc: document.getElementById('chat-role-desc'),
+    chatMessages: document.getElementById('chat-messages'),
+    chatInput: document.getElementById('chat-input'),
+    btnSendMessage: document.getElementById('btn-send-message'),
+    btnRestartFlow: document.getElementById('btn-restart-flow'),
+    btnExitToMain: document.getElementById('btn-exit-to-main'),
+    hintText: document.getElementById('hint-text'),
+    taskText: document.getElementById('task-text'),
+    
+    // 進度節點
+    nodeIntro: document.getElementById('step-node-intro'),
+    nodeQ1: document.getElementById('step-node-q1'),
+    nodeQ2: document.getElementById('step-node-q2'),
+    nodeQ3: document.getElementById('step-node-q3'),
+    nodeEnd: document.getElementById('step-node-end'),
+    
+    // 彈出視窗與教師控制台
+    apiStatusBadge: document.getElementById('api-status-badge'),
+    btnOpenSettings: document.getElementById('btn-open-settings'),
+    btnCloseSettings: document.getElementById('btn-close-settings'),
+    settingsModal: document.getElementById('settings-modal'),
+    btnSaveSettings: document.getElementById('btn-save-settings'),
+    btnCancelSettings: document.getElementById('btn-cancel-settings'),
+    inputApiKey: document.getElementById('input-api-key'),
+    
+    // 教師控制台內部頁籤與編輯器
+    tabBtns: document.querySelectorAll('.tab-btn'),
+    tabPanes: document.querySelectorAll('.tab-pane'),
+    editorIssueList: document.getElementById('editor-issue-list'),
+    btnAddIssue: document.getElementById('btn-add-issue'),
+    issueEditForm: document.getElementById('issue-edit-form'),
+    noIssuePlaceholder: document.getElementById('no-issue-selected-placeholder'),
+    editIssueId: document.getElementById('edit-issue-id'),
+    editIssueTitle: document.getElementById('edit-issue-title'),
+    editIssueType: document.getElementById('edit-issue-type'),
+    editIssueDesc: document.getElementById('edit-issue-desc'),
+    editorRoleContainer: document.getElementById('editor-role-container'),
+    btnAddRole: document.getElementById('btn-add-role'),
+    btnSaveIssue: document.getElementById('btn-save-issue'),
+    btnDeleteIssue: document.getElementById('btn-delete-issue'),
+    
+    // 備份還原
+    btnExportConfig: document.getElementById('btn-export-config'),
+    inputImportFile: document.getElementById('input-import-file'),
+    btnResetDefault: document.getElementById('btn-reset-default')
+  };
+
+  // 事件綁定：快捷編號輸入
+  dom.btnSubmitIssueNum.addEventListener('click', handleIssueNumSubmit);
+  dom.issueNumInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') handleIssueNumSubmit();
+  });
+
+  // 返回按鈕
+  dom.btnBackToIssue.addEventListener('click', () => {
+    switchScreen('issue');
+  });
+
+  // 教師控制台開關
+  dom.btnOpenSettings.addEventListener('click', openSettingsModal);
+  dom.btnCloseSettings.addEventListener('click', closeSettingsModal);
+  dom.btnCancelSettings.addEventListener('click', closeSettingsModal);
+  dom.btnSaveSettings.addEventListener('click', saveGeneralSettings);
+
+  // 點擊 Modal 外部可關閉
+  dom.settingsModal.addEventListener('click', (e) => {
+    if (e.target === dom.settingsModal) closeSettingsModal();
+  });
+
+  // 控制台頁籤切換
+  dom.tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      dom.tabBtns.forEach(b => b.classList.remove('active'));
+      dom.tabPanes.forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // 議題編輯器事件
+  dom.btnAddIssue.addEventListener('click', prepareNewIssueForm);
+  dom.btnAddRole.addEventListener('click', () => addRoleEditorField());
+  dom.btnSaveIssue.addEventListener('click', saveIssueData);
+  dom.btnDeleteIssue.addEventListener('click', deleteIssueData);
+
+  // 備份還原事件
+  dom.btnExportConfig.addEventListener('click', exportConfiguration);
+  dom.inputImportFile.addEventListener('change', importConfiguration);
+  dom.btnResetDefault.addEventListener('click', resetToDefaultSettings);
+
+  // 聊天室事件
+  dom.btnSendMessage.addEventListener('click', handleUserSendMessage);
+  dom.chatInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleUserSendMessage();
+    }
+  });
+  dom.btnRestartFlow.addEventListener('click', () => {
+    if (confirm("確定要重新開始此角色嗎？目前的對話紀錄將會消失。")) {
+      clearChatState();
+      startChatSession(selectedIssue, selectedRole);
+    }
+  });
+  dom.btnExitToMain.addEventListener('click', () => {
+    if (confirm("確定要離開目前的公聽會，回到議題首頁嗎？")) {
+      clearChatState();
+      switchScreen('issue');
+    }
+  });
+}
+
+// 檢查並更新 API Badge 狀態
+function checkApiKeyStatus() {
+  if (apiKey && apiKey.trim().length > 10) {
+    dom.apiStatusBadge.className = "badge badge-success";
+    dom.apiStatusBadge.textContent = "🟢 API 金鑰已設定";
+    if (dom.inputApiKey) dom.inputApiKey.value = apiKey;
+  } else {
+    dom.apiStatusBadge.className = "badge badge-warning";
+    dom.apiStatusBadge.textContent = "⚠️ 請先設定 API 金鑰";
+  }
+}
+
+// 畫面切換輔助函式
+function switchScreen(screenName) {
+  dom.screenIssue.classList.remove('active');
+  dom.screenRole.classList.remove('active');
+  dom.screenChat.classList.remove('active');
+
+  if (screenName === 'issue') {
+    dom.screenIssue.classList.add('active');
+    renderIssues();
+  } else if (screenName === 'role') {
+    dom.screenRole.classList.add('active');
+  } else if (screenName === 'chat') {
+    dom.screenChat.classList.add('active');
+  }
+}
+
+// ==========================================================================
+// 🎨 渲染畫面的資料
+// ==========================================================================
+
+// 步驟 1: 渲染議題卡片
+function renderIssues() {
+  dom.issueGrid.innerHTML = '';
+  issues.forEach((issue, index) => {
+    const card = document.createElement('div');
+    card.className = 'issue-card';
+    card.addEventListener('click', () => selectIssue(issue));
+
+    card.innerHTML = `
+      <span class="issue-tag">${issue.type || '環境議題'}</span>
+      <h3 class="issue-title">${index + 1}. ${issue.title}</h3>
+      <p class="issue-desc">${issue.desc.split('\n')[0]}</p>
+      <div class="issue-footer">點選開始 ➔</div>
+    `;
+    dom.issueGrid.appendChild(card);
+  });
+}
+
+// 選擇議題後的動作
+function selectIssue(issue) {
+  selectedIssue = issue;
+  dom.selectedIssuePreview.innerHTML = `
+    <strong>議題：</strong> ${issue.title} <br>
+    <small class="muted-text">${issue.desc.replace(/\n/g, '<br>')}</small>
+  `;
+  renderRoles(issue);
+  switchScreen('role');
+}
+
+// 快捷編號輸入處理
+function handleIssueNumSubmit() {
+  const val = parseInt(dom.issueNumInput.value);
+  if (val >= 1 && val <= issues.length) {
+    selectIssue(issues[val - 1]);
+    dom.issueNumInput.value = '';
+  } else {
+    alert(`請輸入 1 到 ${issues.length} 之間的數字。`);
+  }
+}
+
+// 步驟 2: 渲染角色卡片
+function renderRoles(issue) {
+  dom.roleGrid.innerHTML = '';
+  const roles = issue.roles || [];
+  
+  roles.forEach((role) => {
+    const card = document.createElement('div');
+    card.className = `role-card ${role.id || 'custom'}`;
+    card.addEventListener('click', () => selectRole(role));
+
+    card.innerHTML = `
+      <div class="role-avatar">${role.avatar || '👤'}</div>
+      <h3 class="role-name">${role.name}</h3>
+      <span class="role-badge-pill">${getRoleGroupName(role.id)}</span>
+      <p class="role-summary">${role.intro.substring(0, 50)}...</p>
+    `;
+    dom.roleGrid.appendChild(card);
+  });
+}
+
+function getRoleGroupName(id) {
+  const names = { gov: "政府機關", res: "在地居民", dev: "開發業者", ngo: "環保團體" };
+  return names[id] || "自訂專家/角色";
+}
+
+// 選擇角色後的動作，進入步驟 3
+function selectRole(role) {
+  selectedRole = role;
+  
+  // 檢查 API 金鑰是否填寫
+  if (!apiKey || apiKey.trim() === '') {
+    alert("在開始之前，請先點擊右上角的「教師設定 ⚙️」輸入 Gemini API 金鑰喔！");
+    openSettingsModal();
+    return;
+  }
+
+  startChatSession(selectedIssue, selectedRole);
+}
+
+// ==========================================================================
+// 💬 聊天室邏輯與 AI 串接
+// ==========================================================================
+
+function startChatSession(issue, role) {
+  chatHistory = [];
+  currentStep = 'intro';
+  switchScreen('chat');
+
+  // 設定左側面板狀態
+  dom.chatIssueTitle.textContent = issue.title;
+  dom.chatIssueDesc.textContent = issue.desc.split('\n')[0];
+  dom.chatRoleBadge.textContent = role.name;
+  dom.chatRoleBadge.className = `role-display-badge ${role.id || 'custom'}`;
+  dom.chatRoleDesc.textContent = role.intro;
+
+  // 清空訊息
+  dom.chatMessages.innerHTML = '';
+  dom.chatInput.value = '';
+  dom.chatInput.disabled = true;
+  dom.btnSendMessage.disabled = true;
+
+  // 更新進度條
+  updateProgressBar('intro');
+  
+  // 顯示思考提示卡：歡迎階段
+  updateHintCard('intro');
+
+  // 啟動第一個 AI 請求 (Intro + Q1)
+  triggerBotResponse();
+  saveChatState();
+}
+
+// 更新引導進度條 UI
+function updateProgressBar(step) {
+  const steps = ['intro', 'q1', 'q2', 'q3', 'end'];
+  const nodes = [dom.nodeIntro, dom.nodeQ1, dom.nodeQ2, dom.nodeQ3, dom.nodeEnd];
+  
+  const activeIdx = steps.indexOf(step);
+  nodes.forEach((node, idx) => {
+    node.classList.remove('active', 'done');
+    if (idx < activeIdx) {
+      node.classList.add('done');
+    } else if (idx === activeIdx) {
+      node.classList.add('active');
+    }
+  });
+}
+
+// 更新思考提示卡內容
+function updateHintCard(step) {
+  let task = "";
+  let hint = "";
+  const hints = selectedRole.hints || {};
+  
+  if (step === 'intro') {
+    task = "請仔細閱讀 AI 引導員為您說明的角色身分與立場。";
+    hint = "AI 引導員正在為你準備背景資料，請稍等喔！";
+  } else if (step === 'q1') {
+    task = "你贊成還是反對這個開發案？請說出一個最重要的理由。";
+    hint = hints.q1 || "想一想：這個開發案會對你的角色帶來什麼好處？或者什麼嚴重的損失？這是你表態支持或反對的關鍵原因。";
+  } else if (step === 'q2') {
+    task = "面對其他人的質疑或反對意見，你會怎麼回應和說明？";
+    hint = hints.q2 || "反方提出了強烈的反對意見！試著想想看：你如何保護你的立場，或是你的角色有什麼補償做法、安全科學數據可以證明你的堅持是合理的？";
+  } else if (step === 'q3') {
+    task = "為了讓大家都能接受，你願意做出什麼「退讓」或「折衷方案」？";
+    hint = hints.q3 || "公聽會需要共識。想想看，你有沒有什麼「退一步」的折衷方案？（例如：減少範圍、限時段開放、移地重種、做好配套等）這樣大家才有可能達成共識。";
+  } else if (step === 'end') {
+    task = "恭喜你！你已經順利完成了這次的模擬公聽會任務。";
+    hint = "非常棒！你成功為你的角色發聲了。你可以點擊左側「重新開始公聽會」扮演其他角色，體驗不同的看法喔！";
+  }
+  
+  if (dom.taskText) dom.taskText.textContent = task;
+  dom.hintText.textContent = hint;
+}
+
+// 新增對話訊息至畫面上
+function appendMessage(sender, text) {
+  const msgDiv = document.createElement('div');
+  msgDiv.className = `message ${sender}`;
+  
+  const senderName = sender === 'user' ? '👤 你 (扮演 ' + selectedRole.name + ')' : '🎭 AI 引導員';
+  msgDiv.innerHTML = `
+    <div class="message-sender">${senderName}</div>
+    <div class="message-content">${text}</div>
+  `;
+  
+  dom.chatMessages.appendChild(msgDiv);
+  dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+}
+
+// 顯示/移除 AI 正在打字狀態
+function showTypingIndicator() {
+  const typingDiv = document.createElement('div');
+  typingDiv.className = 'message bot typing-msg-indicator';
+  typingDiv.innerHTML = `
+    <div class="message-sender">🎭 AI 引導員</div>
+    <div class="message-content">
+      <div class="typing-indicator">
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+    </div>
+  `;
+  dom.chatMessages.appendChild(typingDiv);
+  dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+}
+
+function removeTypingIndicator() {
+  const indicator = dom.chatMessages.querySelector('.typing-msg-indicator');
+  if (indicator) indicator.remove();
+}
+
+// 處理使用者送出訊息
+function handleUserSendMessage() {
+  const text = dom.chatInput.value.trim();
+  if (!text) return;
+
+  appendMessage('user', text);
+  dom.chatInput.value = '';
+  dom.chatInput.disabled = true;
+  dom.btnSendMessage.disabled = true;
+
+  // 記錄對話歷史
+  chatHistory.push({ role: "user", parts: [{ text: text }] });
+
+  // ⚠️ 註：這裡不再手動推進行程，改由 API 判斷學生回答是否過關並回傳 [PASS]/[STAY] 控制。
+  saveChatState();
+  triggerBotResponse();
+}
+
+// ==========================================================================
+// 🤖 串接 Google Gemini API
+// ==========================================================================
+
+async function triggerBotResponse() {
+  showTypingIndicator();
+
+  // 1. 建立 System Instruction (引導 AI 扮演親切客觀引導員)
+  const systemInstruct = `你是一位「國小環境議題公聽會」的 AI 引導員。你的對話對象是國小高年級學生（10-12歲左右）。
+請保持語氣親切、友善、肯定且客觀，使用的詞彙要符合國小生的理解能力。
+
+⚠️ 核心引導與教學原則：
+1. **不要盲目稱讚**：只有當學生回答得很有道理、很具體時，才給予具體、客觀的肯定。切勿在學生說「我不知道」、隨便敷衍（如「對啊」、「沒意見」、「asdf」）或亂打字時說「很好」、「太棒了」等虛偽的稱讚。
+2. **扮演教學引導者**：如果學生的回答不符合該階段的要求，請用客觀友善的口吻引導他，並給予具體點子，詢問他是否想再試一次。
+3. **標記規則 (重要！請在回覆的最末尾加上隱藏標記，用於前端程式判斷是否前進)**：
+   * 當你向學生提問時（例如第一題、第二題、第三題），請務必將問題「單獨起一行」，並加上『❓ 問題：』這四個字作為前綴，讓問題非常顯眼。
+   * **[PASS] 標記**：當學生的答案符合本階段要求，且你準備提出「下一個階段的問題」或「結束對話」時，請在回覆的最後加上『[PASS]』。
+   * **[STAY] 標記**：當學生回答「不知道」、敷衍、字數太少（小於5個字）、答非所問或亂打，你需要請他「重新回答目前的問題」時，請不要稱讚，並在回覆的最後加上『[STAY]』。
+
+你的核心任務是引導學生完成 3 個層次的思考：
+1. 說明角色身分並提出第一題（Q1：贊成/反對與一個理由）。
+   * 判定標準：學生必須明確表態（支持或反對）並說出至少一個理由。如果只說「我反對」而沒說原因，或說「不知道」，請引導他，並標記 [STAY]。
+2. 提出第二題（Q2：以反方意見挑戰他，引導他說明如何回應質疑）。
+   * 判定標準：學生必須試圖回應質疑，說明他的做法或想法。如果逃避回答或敷衍，請給予提示並標記 [STAY]。
+3. 提出第三題（Q3：尋求各退一步的折衷共識）。
+   * 判定標準：學生必須說出一個退讓或折衷的做法。如果是完全不退讓或敷衍，請引導他思考折衷的可能性，並標記 [STAY]。
+4. 完成最終總結，大加讚賞學生的思考與表達，宣布圓滿結束（此階段直接標記 [PASS]）。`;
+
+  // 2. 建立 Prompt，依據目前的 currentStep 給予 AI 精準的步驟指示
+  let promptText = "";
+  
+  if (currentStep === 'intro') {
+    // 教師是否有補充參考資料
+    const hasRefData = selectedRole.refData && selectedRole.refData.trim() !== '';
+    const refDataText = hasRefData ? `\n【重要！此角色的真實參考背景資料】：\n${selectedRole.refData}\n在說明與提問時，請務必融入這段背景資料的立場與事實。` : '';
+
+    promptText = `【公聽會議題】：${selectedIssue.title}
+【議題詳細故事】：${selectedIssue.desc}
+【學生選擇扮演的角色】：${selectedRole.name} (分類: ${getRoleGroupName(selectedRole.id)})
+【角色基本指引】：${selectedRole.intro}${refDataText}
+
+【現在請執行第一步指令】：
+1. 用大約 50-80 字、國小高年級能懂的客觀口吻，說明這個角色在該議題中的「身分」與「常見立場或苦衷」。
+2. 說明完後，緊接著提出第一題 (Q1) 的問題：「身為這個角色，請問你『贊成』還是『反對』這個開發案？請說出一個最重要的理由。」
+3. ⚠️ 重要：你現在只能問這一個問題，絕對不要一次把後續的問題問完！`;
+  } 
+  else if (currentStep === 'q2') {
+    promptText = `學生已經回答了第一題 (Q1)。
+請執行以下步驟：
+1. 先給予學生簡短、具體的肯定與回饋（字數大約 30-50 字，以正面鼓勵為主）。
+2. 針對學生的立場，提出第二題 (Q2) 挑戰他。請模擬一個反對他立場的觀點對他提問：「但是，如果有另一方的人對你說（請模擬一個反方的具體意見挑戰他，例如：可是如果...），你會怎麼回應他呢？」
+3. ⚠️ 重要：只問這一個挑戰問題，不要搶答第三題折衷方案！`;
+  } 
+  else if (currentStep === 'q3') {
+    promptText = `學生已經回應了第二題 (Q2) 的質疑。
+請執行以下步驟：
+1. 給予學生簡短的肯定，稱讚他的防禦性回答或看法。
+2. 接著，提出第三題 (Q3) 的問題：「公聽會的目的是找出解決方法。為了讓大家都能接受，你願意做出什麼『退讓』，或是提出什麼『折衷的方案』嗎？」
+3. ⚠️ 重要：只問這一個折衷問題，等待學生回答。`;
+  } 
+  else if (currentStep === 'end') {
+    promptText = `學生已經回答了第三題 (Q3) 關於折衷與退讓的看法。
+請執行最後步驟：
+1. 對學生在本次公聽會中，扮演 ${selectedRole.name} 的整體表現做一個大大的讚賞與肯定。
+2. 誇獎他們「勇於表達」並且「能站在不同角度深入思考」。
+3. 溫暖地宣布該角色的公聽會任務圓滿完成！`;
+  }
+
+  // 將當前的臨時 prompt 加入 history（僅發送用，不干擾對話顯示）
+  const requestHistory = [...chatHistory, { role: "user", parts: [{ text: promptText }] }];
+
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        contents: requestHistory,
+        systemInstruction: {
+          parts: [{ text: systemInstruct }]
+        },
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 1200
+        }
+      })
+    });
+
+    if (!response.ok) {
+      let errorMsg = `API 請求失敗，狀態碼: ${response.status}`;
+      try {
+        const errData = await response.json();
+        if (errData && errData.error && errData.error.message) {
+          errorMsg += ` - ${errData.error.message}`;
+        }
+      } catch (_) {}
+      throw new Error(errorMsg);
+    }
+
+    const data = await response.json();
+    let botReply = data.candidates[0].content.parts[0].text;
+
+    // 解析 PASS 或 STAY 標記
+    let isPass = false; // 💡 預設改為 false (防呆機制)，只有在 AI 明確給予 [PASS] 時才放行！
+    if (botReply.includes('[PASS]')) {
+      isPass = true;
+      botReply = botReply.replace(/\[PASS\]/g, '').trim();
+    }
+    if (botReply.includes('[STAY]')) {
+      isPass = false;
+      botReply = botReply.replace(/\[STAY\]/g, '').trim();
+    }
+
+    removeTypingIndicator();
+    appendMessage('bot', botReply);
+
+    // 將機器人正式回覆寫入 chatHistory
+    chatHistory.push({ role: "model", parts: [{ text: botReply }] });
+
+    // 進度與步驟控制
+    if (currentStep === 'intro') {
+      currentStep = 'q1';
+    } else if (isPass) {
+      // 只有在合格 [PASS] 時，才推進到下一個步驟
+      if (currentStep === 'q1') {
+        currentStep = 'q2';
+      } else if (currentStep === 'q2') {
+        currentStep = 'q3';
+      } else if (currentStep === 'q3') {
+        currentStep = 'end';
+      }
+    } else {
+      console.log("學生回答未過關，引導員要求留在原步驟重試。");
+    }
+
+    // 💡 統一在此處重新整理 UI，保證進度條與提示看板 100% 同步，絕不同步出錯
+    updateProgressBar(currentStep);
+    updateHintCard(currentStep);
+
+    saveChatState();
+
+    // 只要不是 end 階段，就開放學生輸入
+    if (currentStep !== 'end') {
+      dom.chatInput.disabled = false;
+      dom.btnSendMessage.disabled = false;
+      dom.chatInput.focus();
+    } else {
+      updateProgressBar('end');
+      updateHintCard('end');
+      clearChatState(); // 成功結束後清除暫存
+    }
+
+  } catch (error) {
+    console.error("Gemini API 連線錯誤", error);
+    removeTypingIndicator();
+    appendMessage('bot', `⚠️ 哎呀，API 連線出了一點問題！\n請檢查您的 API Key 是否正確且有網路連線。 (錯誤訊息: ${error.message})`);
+  }
+}
+
+// ==========================================================================
+// ⚙️ 教師控制台邏輯 (Modal, LocalStorage CRUD, Backup)
+// ==========================================================================
+
+function openSettingsModal() {
+  dom.settingsModal.classList.add('active');
+  dom.inputApiKey.value = apiKey;
+  
+  // 渲染左側議題編輯清單
+  renderEditorIssueList();
+}
+
+function closeSettingsModal() {
+  dom.settingsModal.classList.remove('active');
+}
+
+// 儲存金鑰與一般設定
+function saveGeneralSettings() {
+  const keyVal = dom.inputApiKey.value.trim();
+  apiKey = keyVal;
+  localStorage.setItem('gemini_api_key', apiKey);
+  checkApiKeyStatus();
+  closeSettingsModal();
+}
+
+// 渲染控制台左側議題清單
+function renderEditorIssueList() {
+  dom.editorIssueList.innerHTML = '';
+  issues.forEach((issue) => {
+    const li = document.createElement('li');
+    li.textContent = `[${issue.type || '一般'}] ${issue.title}`;
+    li.dataset.id = issue.id;
+    li.addEventListener('click', () => selectIssueForEditing(issue));
+    dom.editorIssueList.appendChild(li);
+  });
+
+  // 重設表單狀態為隱藏
+  dom.issueEditForm.classList.add('hidden');
+  dom.noIssuePlaceholder.classList.remove('hidden');
+}
+
+// 準備編輯選定議題
+let currentEditingIssue = null;
+
+function selectIssueForEditing(issue) {
+  currentEditingIssue = issue;
+  
+  // 啟動 Active 樣式
+  Array.from(dom.editorIssueList.children).forEach(li => {
+    li.classList.toggle('active', li.dataset.id === issue.id);
+  });
+
+  dom.noIssuePlaceholder.classList.add('hidden');
+  dom.issueEditForm.classList.remove('hidden');
+
+  // 填寫欄位
+  dom.editIssueId.value = issue.id;
+  dom.editIssueTitle.value = issue.title;
+  dom.editIssueType.value = issue.type || '';
+  dom.editIssueDesc.value = issue.desc;
+
+  // 填寫角色編輯區
+  renderRoleEditorFields(issue.roles || []);
+}
+
+// 準備新增議題表單
+function prepareNewIssueForm() {
+  currentEditingIssue = null;
+  Array.from(dom.editorIssueList.children).forEach(li => li.classList.remove('active'));
+
+  dom.noIssuePlaceholder.classList.add('hidden');
+  dom.issueEditForm.classList.remove('hidden');
+
+  dom.editIssueId.value = '';
+  dom.editIssueTitle.value = '新議題標題';
+  dom.editIssueType.value = '環境議題';
+  dom.editIssueDesc.value = '請在此輸入核心問題與故事說明...';
+
+  // 給予預設 4 個空白角色
+  const defaultRoles = [
+    { id: "gov", name: "政府機關", avatar: "🏢", intro: "請填寫該角色在此議題的立場說明...", refData: "", hints: { q1: "", q2: "", q3: "" } },
+    { id: "res", name: "在地居民", avatar: "🏠", intro: "請填寫該角色在此議題的立場說明...", refData: "", hints: { q1: "", q2: "", q3: "" } },
+    { id: "dev", name: "開發業者", avatar: "👷", intro: "請填寫該角色在此議題的立場說明...", refData: "", hints: { q1: "", q2: "", q3: "" } },
+    { id: "ngo", name: "環保團體", avatar: "🌳", intro: "請填寫該角色在此議題的立場說明...", refData: "", hints: { q1: "", q2: "", q3: "" } }
+  ];
+  renderRoleEditorFields(defaultRoles);
+}
+
+// 渲染角色編輯區的表單欄位
+function renderRoleEditorFields(roles) {
+  dom.editorRoleContainer.innerHTML = '';
+  roles.forEach((role, idx) => {
+    addRoleEditorField(role, idx);
+  });
+}
+
+// 新增一個角色編輯卡片
+function addRoleEditorField(role = null, index = null) {
+  const container = dom.editorRoleContainer;
+  const currentCount = container.children.length;
+  
+  if (currentCount >= 4 && !role) {
+    alert("每個議題最多只能設定 4 個角色喔！");
+    return;
+  }
+
+  const idx = index !== null ? index : currentCount;
+  const roleCard = document.createElement('div');
+  roleCard.className = 'role-editor-card';
+  roleCard.dataset.index = idx;
+
+  const rId = role ? role.id : `custom-${Date.now()}`;
+  const rName = role ? role.name : '新角色';
+  const rAvatar = role ? role.avatar : '👤';
+  const rIntro = role ? role.intro : '';
+  const rRefData = role ? (role.refData || '') : '';
+  
+  const hints = role ? (role.hints || {}) : {};
+  const hq1 = hints.q1 || '';
+  const hq2 = hints.q2 || '';
+  const hq3 = hints.q3 || '';
+
+  roleCard.innerHTML = `
+    <button type="button" class="btn-remove-role">&times; 刪除角色</button>
+    <div class="role-editor-grid">
+      <div class="form-group">
+        <label>角色代號 (ID)：</label>
+        <input type="text" class="role-id" value="${rId}" readonly>
+      </div>
+      <div class="form-group">
+        <label>角色頭像 (Emoji)：</label>
+        <input type="text" class="role-avatar" value="${rAvatar}" placeholder="🏢">
+      </div>
+      <div class="form-group">
+        <label>角色名稱：</label>
+        <input type="text" class="role-name" value="${rName}" required>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>身分與立場指引 (說明通常是贊成還是反對)：</label>
+      <input type="text" class="role-intro" value="${rIntro}" required placeholder="你是...通常為了...所以支持/反對此案。">
+    </div>
+    <div class="form-group">
+      <label>🧩 專家背景參考資料/知識庫 (選填，可貼上該專家發言或新聞報導，2000字內)：</label>
+      <textarea class="role-ref-data" rows="3" placeholder="老師若想模擬真實專家，可將該專家的實際新聞發言或報告貼於此。若空白，AI 將自動進行模擬。">${rRefData}</textarea>
+    </div>
+    <div class="role-hints-section">
+      <strong>💡 自訂思考提示卡 (選填，若空白則使用系統預設提示)</strong>
+      <div class="role-editor-grid" style="margin-top: 0.5rem;">
+        <div class="form-group">
+          <label>Q1 提示 (贊成/反對理由)：</label>
+          <input type="text" class="role-hint-q1" value="${hq1}" placeholder="想一想...">
+        </div>
+        <div class="form-group">
+          <label>Q2 提示 (面對反方質疑)：</label>
+          <input type="text" class="role-hint-q2" value="${hq2}" placeholder="想一想...">
+        </div>
+        <div class="form-group">
+          <label>Q3 提示 (折衷方案想法)：</label>
+          <input type="text" class="role-hint-q3" value="${hq3}" placeholder="想一想...">
+        </div>
+      </div>
+    </div>
+  `;
+
+  // 綁定移除按鈕
+  roleCard.querySelector('.btn-remove-role').addEventListener('click', () => {
+    roleCard.remove();
+  });
+
+  container.appendChild(roleCard);
+}
+
+// 儲存議題編輯
+function saveIssueData() {
+  const id = dom.editIssueId.value || `issue-${Date.now()}`;
+  const title = dom.editIssueTitle.value.trim();
+  const type = dom.editIssueType.value.trim() || '環境議題';
+  const desc = dom.editIssueDesc.value.trim();
+
+  if (!title || !desc) {
+    alert("請填寫議題標題與故事簡介！");
+    return;
+  }
+
+  // 抓取角色編輯資料
+  const roleCards = dom.editorRoleContainer.querySelectorAll('.role-editor-card');
+  const rolesData = [];
+
+  roleCards.forEach(card => {
+    const hintsObj = {
+      q1: card.querySelector('.role-hint-q1').value.trim(),
+      q2: card.querySelector('.role-hint-q2').value.trim(),
+      q3: card.querySelector('.role-hint-q3').value.trim()
+    };
+
+    rolesData.push({
+      id: card.querySelector('.role-id').value,
+      avatar: card.querySelector('.role-avatar').value.trim() || '👤',
+      name: card.querySelector('.role-name').value.trim(),
+      intro: card.querySelector('.role-intro').value.trim(),
+      refData: card.querySelector('.role-ref-data').value.trim(),
+      hints: hintsObj
+    });
+  });
+
+  if (rolesData.length === 0) {
+    alert("一個議題至少要設定一個角色喔！");
+    return;
+  }
+
+  const updatedIssue = { id, type, title, desc, roles: rolesData };
+
+  if (currentEditingIssue) {
+    // 編輯現有
+    const idx = issues.findIndex(i => i.id === id);
+    if (idx !== -1) issues[idx] = updatedIssue;
+  } else {
+    // 新增
+    issues.push(updatedIssue);
+  }
+
+  // 寫入 LocalStorage
+  localStorage.setItem('hearing_issues', JSON.stringify(issues));
+  renderEditorIssueList();
+  renderIssues();
+  alert("議題儲存成功！");
+}
+
+// 刪除議題
+function deleteIssueData() {
+  if (!currentEditingIssue) return;
+  if (confirm(`確定要刪除「${currentEditingIssue.title}」議題嗎？這將無法復原。`)) {
+    issues = issues.filter(i => i.id !== currentEditingIssue.id);
+    localStorage.setItem('hearing_issues', JSON.stringify(issues));
+    renderEditorIssueList();
+    renderIssues();
+    alert("議題已刪除。");
+  }
+}
+
+// ==========================================================================
+// 💾 資料備份、還原與重設
+// ==========================================================================
+
+// 匯出 JSON 設定檔
+function exportConfiguration() {
+  const config = {
+    apiKey: apiKey,
+    issues: issues
+  };
+
+  const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(config, null, 2));
+  const downloadAnchorNode = document.createElement('a');
+  downloadAnchorNode.setAttribute("href", dataStr);
+  downloadAnchorNode.setAttribute("download", `公聽會平台自訂教材檔_${new Date().toISOString().slice(0,10)}.json`);
+  document.body.appendChild(downloadAnchorNode);
+  downloadAnchorNode.click();
+  downloadAnchorNode.remove();
+}
+
+// 匯入 JSON 設定檔
+function importConfiguration(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    try {
+      const config = JSON.parse(evt.target.result);
+      
+      if (config.issues && Array.isArray(config.issues)) {
+        issues = config.issues;
+        localStorage.setItem('hearing_issues', JSON.stringify(issues));
+        
+        if (config.apiKey) {
+          apiKey = config.apiKey;
+          localStorage.setItem('gemini_api_key', apiKey);
+          checkApiKeyStatus();
+        }
+
+        renderEditorIssueList();
+        renderIssues();
+        alert("🎉 匯入教學包成功！已為您更新議題與角色設定。");
+        closeSettingsModal();
+      } else {
+        alert("匯入失敗：JSON 格式不正確，找不到有效的議題列表。");
+      }
+    } catch (err) {
+      alert("匯入失敗：無法解析該 JSON 檔案。(" + err.message + ")");
+    }
+  };
+  reader.readAsText(file);
+}
+
+// 還原系統預設值
+function resetToDefaultSettings() {
+  if (confirm("⚠️ 警告：這將會清除您所有的自訂議題與角色背景，並還原成系統預設的「五大台灣真實環境議題」。\n\n確定要還原嗎？")) {
+    issues = [...DEFAULT_ISSUES];
+    localStorage.setItem('hearing_issues', JSON.stringify(issues));
+    apiKey = '';
+    localStorage.removeItem('gemini_api_key');
+    
+    checkApiKeyStatus();
+    renderEditorIssueList();
+    renderIssues();
+    alert("已成功還原為預設設定！");
+    closeSettingsModal();
+  }
+}
+
+// ==========================================================================
+// 💾 對話狀態暫存與自動還原 (避免重新整理消耗算力與丟失進度)
+// ==========================================================================
+
+function saveChatState() {
+  if (!selectedIssue || !selectedRole) return;
+  const state = {
+    issueId: selectedIssue.id,
+    roleId: selectedRole.id,
+    currentStep: currentStep,
+    chatHistory: chatHistory
+  };
+  localStorage.setItem('hearing_chat_state', JSON.stringify(state));
+}
+
+function clearChatState() {
+  localStorage.removeItem('hearing_chat_state');
+}
+
+function restoreChatState() {
+  const savedState = localStorage.getItem('hearing_chat_state');
+  if (!savedState) return false;
+  
+  try {
+    const state = JSON.parse(savedState);
+    if (!state.issueId || !state.roleId) return false;
+    
+    // 尋找對應的議題與角色
+    const issue = issues.find(i => i.id === state.issueId);
+    if (!issue) return false;
+    
+    const role = issue.roles.find(r => r.id === state.roleId);
+    if (!role) return false;
+    
+    // 還原全域變數
+    selectedIssue = issue;
+    selectedRole = role;
+    currentStep = state.currentStep;
+    chatHistory = state.chatHistory || [];
+    
+    // 初始化 UI
+    switchScreen('chat');
+    
+    // 設定左側面板狀態
+    dom.chatIssueTitle.textContent = selectedIssue.title;
+    dom.chatIssueDesc.textContent = selectedIssue.desc.split('\n')[0];
+    dom.chatRoleBadge.textContent = selectedRole.name;
+    dom.chatRoleBadge.className = `role-display-badge ${selectedRole.id || 'custom'}`;
+    dom.chatRoleDesc.textContent = selectedRole.intro;
+    
+    // 清空並重新渲染歷史訊息
+    dom.chatMessages.innerHTML = '';
+    chatHistory.forEach(msg => {
+      const sender = msg.role === 'user' ? 'user' : 'bot';
+      const text = msg.parts[0].text;
+      appendMessage(sender, text);
+    });
+    
+    // 更新進度與提示卡
+    updateProgressBar(currentStep);
+    updateHintCard(currentStep);
+    
+    // 如果目前不是結束階段，開放學生輸入
+    if (currentStep !== 'end') {
+      dom.chatInput.disabled = false;
+      dom.btnSendMessage.disabled = false;
+    } else {
+      updateProgressBar('end');
+      updateHintCard('end');
+    }
+    
+    console.log("成功還原對話狀態，避免了算力消耗！");
+    return true;
+  } catch (e) {
+    console.error("還原對話狀態失敗", e);
+    clearChatState();
+    return false;
+  }
+}
