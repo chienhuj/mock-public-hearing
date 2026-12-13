@@ -719,112 +719,100 @@ function handleUserSendMessage() {
 async function triggerBotResponse() {
   showTypingIndicator();
 
+  // 議題與角色背景：放進系統指令，讓 AI 每一輪都記得情境（不只開場那一輪）
+  const hasRefData = selectedRole.refData && selectedRole.refData.trim() !== '';
+  const contextBlock = `【公聽會議題】：${selectedIssue.title}
+【議題詳細故事】：${selectedIssue.desc}
+【學生扮演的角色】：${selectedRole.name}（分類：${getRoleGroupName(selectedRole.id)}）
+【角色基本指引】：${selectedRole.intro}${hasRefData ? `\n【此角色的真實參考背景資料（說明與提問時請融入）】：\n${selectedRole.refData}` : ''}`;
+
   // 1. 建立 System Instruction (引導 AI 扮演親切客觀引導員)
   const systemInstruct = `你是一位「國小環境議題公聽會」的 AI 引導員。你的對話對象是國小高年級學生（10-12歲左右）。
-請保持語氣親切、友善、肯定且客觀，使用的詞彙要符合國小生的理解能力。
+請保持語氣親切、友善且客觀，使用的詞彙要符合國小生的理解能力。
+
+${contextBlock}
 
 ⚠️ 核心引導與教學原則：
-1. **不要盲目稱讚**：只有當學生回答得很有道理、很具體時，才給予具體、客觀的肯定。切勿在學生說「我不知道」、隨便敷衍（如「對啊」、「沒意見」、「asdf」）或亂打字時說「很好」、「太棒了」等虛偽的稱讚。
-2. **扮演教學引導者**：如果學生的回答不符合該階段的要求，請用客觀友善的口吻引導他，並給予具體點子，詢問他是否想再試一次。
-3. **標記規則 (重要！請在回覆的最末尾加上隱藏標記，用於前端程式判斷是否前進)**：
-   * 當你向學生提問時（例如第一題、第二題、第三題），請務必將問題「單獨起一行」，並加上『❓ 問題：』這四個字作為前綴，讓問題非常顯眼。
-   * **[PASS] 標記**：當學生的答案符合本階段要求，且你準備提出「下一個階段的問題」或「結束對話」時，請在回覆的最後加上『[PASS]』。
-   * **[STAY] 標記**：當學生回答「不知道」、敷衍、字數太少（小於5個字）、答非所問或亂打，你需要請他「重新回答目前的問題」時，請不要稱讚，並在回覆的最後加上『[STAY]』。
+1. **不要盲目稱讚**：只有當學生回答得有道理、具體時，才給予具體、客觀的肯定。學生說「我不知道」、敷衍（如「對啊」、「沒意見」）或亂打字時，絕對不要說「很好」、「太棒了」。
+2. **扮演教學引導者**：學生的回答不符合要求時，用友善客觀的口吻給一個具體的思考方向，請他再試一次。
+3. **一次只問一個問題**：提問時請把問題「單獨起一行」，並以『❓ 問題：』開頭。絕對不要提前問後面的題目，也不要在還有問題沒回答時說「任務完成」。
+4. **標記規則（每次回覆的最末尾都必須加上其中一個，前端程式靠它判斷是否前進）**：
+   * 『[PASS]』：學生這一題的回答合格，你已經提出「下一題」或完成「最後總結」。
+   * 『[STAY]』：學生這一題的回答不合格，你請他「重新回答同一題」。
 
-你的核心任務是引導學生完成 3 個層次的思考：
-1. 說明角色身分並提出第一題（Q1：贊成/反對與一個理由）。
-   * 判定標準：學生必須明確表態（支持或反對）並說出至少一個理由。如果只說「我反對」而沒說原因，或說「不知道」，請引導他，並標記 [STAY]。
-2. 提出第二題（Q2：以反方意見挑戰他，引導他說明如何回應質疑）。
-   * 判定標準：學生必須試圖回應質疑，說明他的做法或想法。如果逃避回答或敷衍，請給予提示並標記 [STAY]。
-3. 提出第三題（Q3：尋求各退一步的折衷共識）。
-   * 判定標準：學生必須說出一個退讓或折衷的做法。如果是完全不退讓或敷衍，請引導他思考折衷的可能性，並標記 [STAY]。
-4. 完成最終總結，大加讚賞學生的思考與表達，宣布圓滿結束（此階段直接標記 [PASS]）。`;
+整場公聽會共有三題：
+* Q1：贊成還是反對這個開發案？說出一個最重要的理由。（合格：明確表態＋至少一個理由）
+* Q2：面對反方的質疑，你會怎麼回應？（合格：有試著回應質疑並說明想法）
+* Q3：為了讓大家都能接受，你願意做什麼退讓或提出什麼折衷方案？（合格：說出一個具體的退讓或折衷做法）`;
 
-  // 2. 建立 Prompt，依據目前的 currentStep 給予 AI 精準的步驟指示
+  // 2. 依據「學生目前正在回答哪一題」給予本輪指令
+  //    （currentStep 代表學生正在回答的題目；合格 [PASS] 後才會前進）
   let promptText = "";
-  
+
   if (currentStep === 'intro') {
-    // 教師是否有補充參考資料
-    const hasRefData = selectedRole.refData && selectedRole.refData.trim() !== '';
-    const refDataText = hasRefData ? `\n【重要！此角色的真實參考背景資料】：\n${selectedRole.refData}\n在說明與提問時，請務必融入這段背景資料的立場與事實。` : '';
-
-    promptText = `【公聽會議題】：${selectedIssue.title}
-【議題詳細故事】：${selectedIssue.desc}
-【學生選擇扮演的角色】：${selectedRole.name} (分類: ${getRoleGroupName(selectedRole.id)})
-【角色基本指引】：${selectedRole.intro}${refDataText}
-
-【現在請執行第一步指令】：
+    promptText = `【本輪任務：開場】
 1. 用大約 50-80 字、國小高年級能懂的客觀口吻，說明這個角色在該議題中的「身分」與「常見立場或苦衷」。
-2. 說明完後，緊接著提出第一題 (Q1) 的問題：「身為這個角色，請問你『贊成』還是『反對』這個開發案？請說出一個最重要的理由。」
-3. ⚠️ 重要：你現在只能問這一個問題，絕對不要一次把後續的問題問完！`;
-  } 
+2. 說明完後，提出第一題：
+❓ 問題：身為這個角色，你「贊成」還是「反對」這個開發案？請說出一個最重要的理由。
+3. 只問這一題，不要問後面的題目。（開場不需要加標記）`;
+  }
+  else if (currentStep === 'q1') {
+    promptText = `【本輪任務：判斷學生對 Q1（贊成或反對＋理由）的回答】
+* 若合格（明確表態，而且有說出至少一個理由）：先用 1-2 句具體、客觀地回應他的理由，再站在反方立場提出一個具體的質疑作為第二題：
+❓ 問題：但是，如果有人對你說「（具體的反方意見）」，你會怎麼回應他呢？
+  結尾加上 [PASS]。不要問第三題。
+* 若不合格（只表態沒有理由、說不知道、太短、亂打、答非所問）：不要稱讚，給他一個思考方向，然後重新問第一題，結尾加上 [STAY]。`;
+  }
   else if (currentStep === 'q2') {
-    promptText = `學生已經回答了第一題 (Q1)。
-請執行以下步驟：
-1. 先給予學生簡短、具體的肯定與回饋（字數大約 30-50 字，以正面鼓勵為主）。
-2. 針對學生的立場，提出第二題 (Q2) 挑戰他。請模擬一個反對他立場的觀點對他提問：「但是，如果有另一方的人對你說（請模擬一個反方的具體意見挑戰他，例如：可是如果...），你會怎麼回應他呢？」
-3. ⚠️ 重要：只問這一個挑戰問題，不要搶答第三題折衷方案！`;
-  } 
+    promptText = `【本輪任務：判斷學生對 Q2（如何回應反方質疑）的回答】
+* 若合格（有試著回應質疑並說明想法）：先用 1-2 句具體、客觀地回應，再提出第三題：
+❓ 問題：公聽會的目的是找出大家都能接受的辦法。你願意做出什麼「退讓」，或提出什麼「折衷方案」嗎？
+  結尾加上 [PASS]。
+* 若不合格：不要稱讚，給他一個思考方向，重新問同一個質疑問題，結尾加上 [STAY]。`;
+  }
   else if (currentStep === 'q3') {
-    promptText = `學生已經回應了第二題 (Q2) 的質疑。
-請執行以下步驟：
-1. 給予學生簡短的肯定，稱讚他的防禦性回答或看法。
-2. 接著，提出第三題 (Q3) 的問題：「公聽會的目的是找出解決方法。為了讓大家都能接受，你願意做出什麼『退讓』，或是提出什麼『折衷的方案』嗎？」
-3. ⚠️ 重要：只問這一個折衷問題，等待學生回答。`;
-  } 
-  else if (currentStep === 'end') {
-    promptText = `學生已經回答了第三題 (Q3) 關於折衷與退讓的看法。
-請執行最後步驟：
-1. 對學生在本次公聽會中，扮演 ${selectedRole.name} 的整體表現做一個大大的讚賞與肯定。
-2. 誇獎他們「勇於表達」並且「能站在不同角度深入思考」。
-3. 溫暖地宣布該角色的公聽會任務圓滿完成！`;
+    promptText = `【本輪任務：判斷學生對 Q3（退讓或折衷方案）的回答】
+* 若合格（說出一個具體的退讓或折衷做法）：進行最後總結——具體說出他在三題中表現好的地方（例如勇於表達、能站在不同角度思考），並宣布扮演「${selectedRole.name}」的公聽會任務圓滿完成。不要再提出任何問題。結尾加上 [PASS]。
+* 若不合格（完全不退讓、敷衍、說不知道）：不要稱讚，給他一個折衷的思考方向，重新問第三題，結尾加上 [STAY]。`;
   }
 
-  // 將當前的臨時 prompt 加入 history（僅發送用，不干擾對話顯示）
-  const requestHistory = [...chatHistory, { role: "user", parts: [{ text: promptText }] }];
+  // 本輪指令與學生的回答合併成同一則訊息送出（指令不會顯示在畫面上，也不存入對話紀錄）
+  const requestHistory = chatHistory.map(m => ({ role: m.role, parts: m.parts }));
+  const last = requestHistory[requestHistory.length - 1];
+  if (last && last.role === 'user') {
+    requestHistory[requestHistory.length - 1] = {
+      role: 'user',
+      parts: [{ text: `【學生的回答】：${last.parts[0].text}\n\n${promptText}` }]
+    };
+  } else {
+    requestHistory.push({ role: 'user', parts: [{ text: promptText }] });
+  }
 
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
+    const data = await callGemini({
+      contents: requestHistory,
+      systemInstruction: {
+        parts: [{ text: systemInstruct }]
       },
-      body: JSON.stringify({
-        contents: requestHistory,
-        systemInstruction: {
-          parts: [{ text: systemInstruct }]
-        },
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 1200
-        }
-      })
+      generationConfig: {
+        temperature: 0.7,
+        // 新一代模型會先「思考」，思考也會佔用輸出額度，所以上限要給寬一點，避免回答被截斷
+        maxOutputTokens: 4096
+      }
     });
 
-    if (!response.ok) {
-      let errorMsg = `API 請求失敗，狀態碼: ${response.status}`;
-      try {
-        const errData = await response.json();
-        if (errData && errData.error && errData.error.message) {
-          errorMsg += ` - ${errData.error.message}`;
-        }
-      } catch (_) {}
-      throw new Error(errorMsg);
+    const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    let botReply = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
+    if (!botReply) {
+      throw new Error('AI 沒有產生回覆內容，請再試一次。');
     }
-
-    const data = await response.json();
-    let botReply = data.candidates[0].content.parts[0].text;
 
     // 解析 PASS 或 STAY 標記
-    let isPass = false; // 💡 預設改為 false (防呆機制)，只有在 AI 明確給予 [PASS] 時才放行！
-    if (botReply.includes('[PASS]')) {
-      isPass = true;
-      botReply = botReply.replace(/\[PASS\]/g, '').trim();
-    }
-    if (botReply.includes('[STAY]')) {
-      isPass = false;
-      botReply = botReply.replace(/\[STAY\]/g, '').trim();
-    }
+    const hasPass = /\[PASS\]/i.test(botReply);
+    const hasStay = /\[STAY\]/i.test(botReply);
+    botReply = botReply.replace(/\[(PASS|STAY)\]/gi, '').trim();
+
+    const isPass = decidePass(currentStep, botReply, hasPass, hasStay);
 
     removeTypingIndicator();
     appendMessage('bot', botReply);
@@ -836,7 +824,7 @@ async function triggerBotResponse() {
     if (currentStep === 'intro') {
       currentStep = 'q1';
     } else if (isPass) {
-      // 只有在合格 [PASS] 時，才推進到下一個步驟
+      // 只有在合格時，才推進到下一個步驟
       if (currentStep === 'q1') {
         currentStep = 'q2';
       } else if (currentStep === 'q2') {
@@ -848,7 +836,7 @@ async function triggerBotResponse() {
       console.log("學生回答未過關，引導員要求留在原步驟重試。");
     }
 
-    // 💡 統一在此處重新整理 UI，保證進度條與提示看板 100% 同步，絕不同步出錯
+    // 統一在此處重新整理 UI，保證進度條與提示看板同步
     updateProgressBar(currentStep);
     updateHintCard(currentStep);
 
@@ -860,16 +848,56 @@ async function triggerBotResponse() {
       dom.btnSendMessage.disabled = false;
       dom.chatInput.focus();
     } else {
-      updateProgressBar('end');
-      updateHintCard('end');
       clearChatState(); // 成功結束後清除暫存
     }
 
   } catch (error) {
     console.error("Gemini API 連線錯誤", error);
     removeTypingIndicator();
-    appendMessage('bot', `⚠️ 哎呀，API 連線出了一點問題！\n請檢查您的 API Key 是否正確且有網路連線。 (錯誤訊息: ${error.message})`);
+    appendMessage('bot', `⚠️ 哎呀，連線出了一點問題，請稍後再按一次「發送」。\n(錯誤訊息: ${error.message})`);
+
+    // 把學生剛才的回答放回輸入框，讓他可以直接重送（不必重打）
+    const last = chatHistory[chatHistory.length - 1];
+    if (last && last.role === 'user') {
+      chatHistory.pop();
+      dom.chatInput.value = last.parts[0].text;
+    }
+    if (currentStep === 'intro' && chatHistory.length === 0) {
+      appendMessage('bot', '👉 請按左側「🔄 重新開始此角色」再試一次。');
+    } else {
+      dom.chatInput.disabled = false;
+      dom.btnSendMessage.disabled = false;
+    }
+    saveChatState();
   }
+}
+
+// 判斷這一輪是否「過關」：以 AI 的標記為主，但用回覆內容做雙重檢查，
+// 避免 AI 漏標、標錯時，下方任務卡和 AI 實際問的題目對不上。
+function decidePass(step, reply, hasPass, hasStay) {
+  if (step === 'intro') return false;
+
+  // 找出回覆中 AI 正在問的問題（以「❓」開頭的那一行）
+  const qLine = (reply.split('\n').filter(l => l.includes('❓')).pop() || '');
+  const asksQ3 = /退讓|折衷|讓步|各退一步|大家都能接受/.test(qLine);
+  const asksQ2 = !asksQ3 && /回應|反駁|說服|怎麼回答|如果有人/.test(qLine);
+
+  if (step === 'q3') {
+    // 最後一題：只要 AI 還在提問，就絕對不能宣布「任務完成」
+    if (qLine) return false;
+    return hasPass || !hasStay;
+  }
+  if (step === 'q1') {
+    if (hasPass && !hasStay) return true;
+    if (hasStay && !hasPass) return false;
+    return asksQ2; // 沒標或標記矛盾：看 AI 是否已經在問第二題
+  }
+  if (step === 'q2') {
+    if (hasPass && !hasStay) return true;
+    if (hasStay && !hasPass) return false;
+    return asksQ3;
+  }
+  return false;
 }
 
 // ==========================================================================
@@ -891,6 +919,7 @@ function closeSettingsModal() {
 // 儲存金鑰與一般設定
 function saveGeneralSettings() {
   const keyVal = dom.inputApiKey.value.trim();
+  if (keyVal !== apiKey) localStorage.removeItem('gemini_model_cache'); // 換金鑰就重新偵測模型
   apiKey = keyVal;
   localStorage.setItem('gemini_api_key', apiKey);
   checkApiKeyStatus();
@@ -1246,12 +1275,15 @@ function restoreChatState() {
     updateHintCard(currentStep);
     
     // 如果目前不是結束階段，開放學生輸入
-    if (currentStep !== 'end') {
+    const lastMsg = chatHistory[chatHistory.length - 1];
+    if (chatHistory.length === 0 || (lastMsg && lastMsg.role === 'user')) {
+      // 重新整理時 AI 還沒回覆：自動補送一次，避免畫面卡住
+      dom.chatInput.disabled = true;
+      dom.btnSendMessage.disabled = true;
+      triggerBotResponse();
+    } else if (currentStep !== 'end') {
       dom.chatInput.disabled = false;
       dom.btnSendMessage.disabled = false;
-    } else {
-      updateProgressBar('end');
-      updateHintCard('end');
     }
     
     console.log("成功還原對話狀態，避免了算力消耗！");
@@ -1261,4 +1293,85 @@ function restoreChatState() {
     clearChatState();
     return false;
   }
+}
+
+// ==========================================================================
+// 🤖 模型自動偵測 (Google 汰換模型很快，寫死模型名稱遲早會 404)
+// ==========================================================================
+
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const MODEL_CACHE_KEY = 'gemini_model_cache';
+
+// 向 Google 查詢這把金鑰目前可用、且支援 generateContent 的模型，挑一個最適合的
+async function detectBestModel() {
+  const res = await fetch(`${GEMINI_BASE}/models?pageSize=200&key=${apiKey.trim()}`);
+  if (!res.ok) {
+    let msg = `無法取得可用模型清單，狀態碼: ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err && err.error && err.error.message) msg += ` - ${err.error.message}`;
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  const data = await res.json();
+
+  const candidates = (data.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => m.name.replace('models/', ''))
+    // 只要 Gemini 文字模型；排除圖片、語音、嵌入、實驗/預覽等不穩定或用途不符的模型
+    .filter(n => n.startsWith('gemini-'))
+    .filter(n => !/(image|tts|audio|live|embedding|vision|exp|preview|thinking|computer|robotics|native)/i.test(n));
+
+  if (candidates.length === 0) {
+    throw new Error('這把 API 金鑰目前沒有可用的 Gemini 文字模型，請到 Google AI Studio 重新申請金鑰。');
+  }
+
+  // 評分：flash（快又便宜）> pro；lite 稍微扣分；版本號越新越好
+  const score = (n) => {
+    const ver = parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || '0');
+    let s = ver * 100;
+    if (/flash/.test(n)) s += 50;
+    if (/lite/.test(n)) s -= 20;
+    if (/-latest$/.test(n)) s += 5;
+    if (/-\d{3}$/.test(n)) s -= 1; // 固定版號 (如 -001) 與主名稱同分時，優先用主名稱
+    return s;
+  };
+  candidates.sort((a, b) => score(b) - score(a));
+
+  const chosen = candidates[0];
+  localStorage.setItem(MODEL_CACHE_KEY, chosen);
+  console.log('🤖 自動選用模型：', chosen, '（候選：', candidates.join(', '), '）');
+  return chosen;
+}
+
+async function getModel() {
+  return localStorage.getItem(MODEL_CACHE_KEY) || await detectBestModel();
+}
+
+// 呼叫 Gemini；若模型已被下架 (404)，自動清除快取、重新偵測並再試一次
+async function callGemini(body, isRetry = false) {
+  const model = await getModel();
+  const res = await fetch(`${GEMINI_BASE}/models/${model}:generateContent?key=${apiKey.trim()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  if (res.status === 404 && !isRetry) {
+    console.warn(`模型 ${model} 已無法使用，重新偵測可用模型...`);
+    localStorage.removeItem(MODEL_CACHE_KEY);
+    return callGemini(body, true);
+  }
+
+  if (!res.ok) {
+    let msg = `API 請求失敗，狀態碼: ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err && err.error && err.error.message) msg += ` - ${err.error.message}`;
+    } catch (_) {}
+    if (res.status === 429) msg += '（請求太頻繁或今日免費額度已用完，請稍等一分鐘再試）';
+    throw new Error(msg);
+  }
+
+  return res.json();
 }
