@@ -1114,6 +1114,17 @@ a:hover {
    🏫 學生模式與班級分享面板 (低飽和度莫蘭迪風格)
    ========================================================================== */
 
+.hidden {
+  display: none !important;
+}
+
+/* 學生模式全域鎖定：雙重保險，徹底隱藏教師設定與金鑰狀態 */
+body.student-mode #btn-open-settings,
+body.student-mode #api-status-badge,
+body.student-mode #settings-modal {
+  display: none !important;
+}
+
 .badge-class {
   background-color: #e8eff0;
   color: #4a6368;

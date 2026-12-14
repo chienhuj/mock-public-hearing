@@ -338,11 +338,19 @@ async function enterStudentMode(classId, apiParam) {
   studentClassId = classId;
   apiKey = ''; // 確保學生模式記憶體中絕無金鑰
 
-  // 鎖定 UI：隱藏「教師設定」按鈕與「請先設定 API 金鑰」警告橫幅
-  if (dom.btnOpenSettings) dom.btnOpenSettings.classList.add('hidden');
-  if (dom.apiStatusBadge) dom.apiStatusBadge.classList.add('hidden');
+  // 鎖定 UI：隱藏「教師設定」按鈕與「請先設定 API 金鑰」警告橫幅（class + inline style 雙重保險）
+  if (document.body) document.body.classList.add('student-mode');
+  if (dom.btnOpenSettings) {
+    dom.btnOpenSettings.classList.add('hidden');
+    dom.btnOpenSettings.style.display = 'none';
+  }
+  if (dom.apiStatusBadge) {
+    dom.apiStatusBadge.classList.add('hidden');
+    dom.apiStatusBadge.style.display = 'none';
+  }
   if (dom.studentClassBadge) {
     dom.studentClassBadge.classList.remove('hidden');
+    dom.studentClassBadge.style.display = '';
     dom.studentClassBadge.textContent = '🏫 載入班級中...';
   }
 
