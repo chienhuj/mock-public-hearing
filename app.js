@@ -656,6 +656,13 @@ function switchScreen(screenName) {
 // 步驟 1: 渲染議題卡片
 function renderIssues() {
   dom.issueGrid.innerHTML = '';
+  if (dom.issueNumInput) {
+    dom.issueNumInput.max = String(issues.length);
+  }
+  const quickLabel = document.querySelector('label[for="issue-number-input"]');
+  if (quickLabel) {
+    quickLabel.textContent = `或者，在此輸入議題編號 (1-${issues.length})：`;
+  }
   issues.forEach((issue, index) => {
     const card = document.createElement('div');
     card.className = 'issue-card';
@@ -1233,7 +1240,7 @@ function addRoleEditorField(role = null, index = null) {
 }
 
 // 儲存議題編輯
-function saveIssueData() {
+async function saveIssueData() {
   const id = dom.editIssueId.value || `issue-${Date.now()}`;
   const title = dom.editIssueTitle.value.trim();
   const type = dom.editIssueType.value.trim() || '環境議題';
@@ -1285,18 +1292,22 @@ function saveIssueData() {
   localStorage.setItem('hearing_issues', JSON.stringify(issues));
   renderEditorIssueList();
   renderIssues();
-  alert("議題儲存成功！");
+
+  const syncMsg = await autoSyncPublishedClassIfNeeded();
+  alert(`議題儲存成功！${syncMsg}`);
 }
 
 // 刪除議題
-function deleteIssueData() {
+async function deleteIssueData() {
   if (!currentEditingIssue) return;
   if (confirm(`確定要刪除「${currentEditingIssue.title}」議題嗎？這將無法復原。`)) {
     issues = issues.filter(i => i.id !== currentEditingIssue.id);
     localStorage.setItem('hearing_issues', JSON.stringify(issues));
     renderEditorIssueList();
     renderIssues();
-    alert("議題已刪除。");
+
+    const syncMsg = await autoSyncPublishedClassIfNeeded();
+    alert(`議題已刪除。${syncMsg}`);
   }
 }
 
@@ -1327,7 +1338,7 @@ function importConfiguration(e) {
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = function(evt) {
+  reader.onload = async function(evt) {
     try {
       const config = JSON.parse(evt.target.result);
       
@@ -1339,10 +1350,11 @@ function importConfiguration(e) {
 
         renderEditorIssueList();
         renderIssues();
+        const syncMsg = await autoSyncPublishedClassIfNeeded();
         const securityNote = hadEmbeddedKey
           ? "\n\n🛡️ 安全提醒：此檔案內含舊版 API 金鑰欄位，系統已自動忽略以保護金鑰安全。請使用您自己的 Gemini API 金鑰。"
           : "";
-        alert(`🎉 匯入教學包成功！已為您更新議題與角色設定。${securityNote}`);
+        alert(`🎉 匯入教學包成功！已為您更新議題與角色設定。${syncMsg}${securityNote}`);
         closeSettingsModal();
       } else {
         alert("匯入失敗：JSON 格式不正確，找不到有效的議題列表。");
@@ -1579,6 +1591,33 @@ function getSavedPublishedClass() {
     return raw ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
+  }
+}
+
+// 若老師已經產生過班級網址，修改／新增／刪除／匯入議題時自動同步到雲端班級，
+// 學生重新整理網址就能立刻看到最新議題，不必老師另外手動按更新！
+async function autoSyncPublishedClassIfNeeded() {
+  const pub = getSavedPublishedClass();
+  if (!pub || !pub.classId || !pub.adminToken || !pub.backendUrl) {
+    return '';
+  }
+  try {
+    const res = await fetch(`${normalizeUrl(pub.backendUrl)}/api/class/${encodeURIComponent(pub.classId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adminToken: pub.adminToken,
+        issues: issues
+      })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `狀態碼 ${res.status}`);
+    }
+    return `\n\n☁️ 已自動同步更新至班級「${pub.className || pub.classId}」，學生重新整理就能看到最新議題！`;
+  } catch (err) {
+    console.warn('自動同步班級失敗', err);
+    return `\n\n⚠️ 本機已儲存，但自動同步至班級失敗（${err.message}）。請到「🔗 班級與學生網址」頁籤手動按「🔄 更新目前班級設定」。`;
   }
 }
 
