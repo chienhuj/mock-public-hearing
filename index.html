@@ -19,6 +19,7 @@
       <h1>模擬公聽會 <span class="subtitle">AI 引導員／網頁自學提示設計：謝千慧</span></h1>
     </div>
     <div class="header-actions">
+      <span id="student-class-badge" class="badge badge-class hidden">🏫 班級模式</span>
       <span id="api-status-badge" class="badge badge-warning">⚠️ 請先設定 API 金鑰</span>
       <button id="btn-open-settings" class="btn btn-icon" title="教師設定">
         <span class="icon-gear">⚙️</span> 教師設定
@@ -165,6 +166,7 @@
         <!-- 頁籤導覽 -->
         <div class="tab-nav">
           <button class="tab-btn active" data-tab="tab-api">🔑 Gemini API 金鑰</button>
+          <button class="tab-btn" data-tab="tab-share">🔗 班級與學生網址</button>
           <button class="tab-btn" data-tab="tab-issues">📚 議題與角色管理</button>
           <button class="tab-btn" data-tab="tab-backup">💾 資料備份與還原</button>
         </div>
@@ -185,6 +187,94 @@
               <li>點擊 <strong>"Create API key"</strong>，並複製該金鑰。</li>
               <li>將金鑰貼回上方輸入框，並點擊下方的「儲存設定」。</li>
             </ol>
+          </div>
+        </div>
+
+        <!-- 頁籤內容 1.5: 班級與學生專屬網址 -->
+        <div id="tab-share" class="tab-pane">
+          <div class="share-intro-box">
+            <strong>🛡️ 安全機制說明：</strong>
+            產生學生網址後，您的 API 金鑰只會安全地存放在後端（環境變數或加密資料庫），<strong>絕對不會出現在學生的瀏覽器裡</strong>。學生打開網址即可直接使用，且看不到「教師設定」按鈕。
+          </div>
+
+          <div class="form-group">
+            <label for="input-backend-url">後端代理網址（Cloudflare Worker URL）：</label>
+            <div class="inline-field-row">
+              <input type="url" id="input-backend-url" placeholder="例如：https://hearing-api-proxy.你的帳號.workers.dev">
+              <button type="button" id="btn-test-backend" class="btn btn-outline">測試連線</button>
+            </div>
+            <p id="backend-health-msg" class="form-help">若已在程式碼設定預設後端網址，此欄會自動帶入。</p>
+          </div>
+
+          <div class="form-group">
+            <label for="input-class-name">班級名稱（會顯示在學生畫面右上角）：</label>
+            <input type="text" id="input-class-name" placeholder="例如：五年甲班 環境公聽會" maxlength="60">
+          </div>
+
+          <div class="form-group">
+            <label>本班級使用的金鑰來源：</label>
+            <div class="radio-group">
+              <label class="radio-card">
+                <input type="radio" name="key-source-mode" value="teacher" checked>
+                <div>
+                  <strong>使用我自己的 Gemini API 金鑰（一般老師適用）</strong>
+                  <p class="form-help">會取用「🔑 Gemini API 金鑰」頁籤中輸入的金鑰，經後端加密保存，學生完全看不到。</p>
+                </div>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="key-source-mode" value="owner">
+                <div>
+                  <strong>使用後端環境變數金鑰（站長專用）</strong>
+                  <p class="form-help">直接呼叫後端環境變數 <code>GEMINI_API_KEY</code>，不需上傳金鑰。</p>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="owner-token-group" class="form-group hidden">
+            <label for="input-owner-token">站長通行碼（<code>OWNER_TOKEN</code>）：</label>
+            <input type="password" id="input-owner-token" placeholder="請輸入您在 Cloudflare 設定的 OWNER_TOKEN">
+          </div>
+
+          <div class="share-action-bar">
+            <button type="button" id="btn-publish-class" class="btn btn-primary">🚀 產生學生專屬網址</button>
+            <button type="button" id="btn-update-class" class="btn btn-outline hidden">🔄 更新目前班級設定</button>
+            <button type="button" id="btn-new-class" class="btn btn-outline hidden">➕ 建立另一個新班級</button>
+          </div>
+
+          <!-- 產出結果區 -->
+          <div id="share-result-box" class="share-result-box hidden">
+            <h4>✅ 學生專屬網址已就緒！</h4>
+            <div class="share-result-grid">
+              <div class="share-result-info">
+                <div class="form-group">
+                  <label>班級代碼：</label>
+                  <code id="share-class-id" class="code-pill">---</code>
+                </div>
+                <div class="form-group">
+                  <label>學生專屬網址（點開即進入鎖定的學生模式）：</label>
+                  <div class="inline-field-row">
+                    <input type="text" id="share-student-url" readonly>
+                    <button type="button" id="btn-copy-student-url" class="btn btn-primary">📋 複製</button>
+                  </div>
+                  <p class="form-help">
+                    <a id="link-preview-student" href="#" target="_blank" rel="noopener">🔗 在新分頁預覽學生畫面</a>
+                  </p>
+                </div>
+                <div class="form-group">
+                  <label>班級管理碼（之後若要更新本班級課程請妥善保存）：</label>
+                  <div class="inline-field-row">
+                    <input type="password" id="share-admin-token" readonly>
+                    <button type="button" id="btn-toggle-admin-token" class="btn btn-outline">顯示</button>
+                    <button type="button" id="btn-copy-admin-token" class="btn btn-outline">複製</button>
+                  </div>
+                </div>
+              </div>
+              <div class="share-qr-panel">
+                <img id="share-qr-img" alt="學生專屬網址 QR Code" width="180" height="180">
+                <span class="form-help">掃描直接進入公聽會</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -255,14 +345,14 @@
         <div id="tab-backup" class="tab-pane">
           <div class="backup-actions">
             <div class="backup-card">
-              <h4>💾 匯出教學包</h4>
-              <p>將您目前所有的自訂議題與角色設定（包含各專家的參考資料與金鑰）匯出成一個 JSON 檔案，方便下載備份或分享給其他老師。</p>
+              <h4>💾 匯出教學包（不含金鑰）</h4>
+              <p>將您目前所有的自訂議題、角色設定與專家參考資料匯出成 JSON 檔案，<strong>不會包含您的 API 金鑰</strong>，可安心分享給其他老師交流教案。</p>
               <button id="btn-export-config" class="btn btn-outline">匯出為 .json 檔案</button>
             </div>
             
             <div class="backup-card">
               <h4>📂 匯入教學包</h4>
-              <p>讀取從其他老師或電腦匯出的 .json 設定檔。這會覆蓋您目前瀏覽器中的議題設定喔！</p>
+              <p>讀取從其他老師或電腦匯出的 .json 教案檔（僅匯入議題與角色，會自動忽略任何金鑰欄位，您仍使用自己的 API 金鑰）。</p>
               <div class="file-upload-wrapper">
                 <input type="file" id="input-import-file" accept=".json">
               </div>

@@ -1109,3 +1109,138 @@ a:hover {
   gap: 0.75rem;
   background-color: #fbfbf9;
 }
+
+/* ==========================================================================
+   🏫 學生模式與班級分享面板 (低飽和度莫蘭迪風格)
+   ========================================================================== */
+
+.badge-class {
+  background-color: #e8eff0;
+  color: #4a6368;
+  border: 1px solid #cad8db;
+}
+
+.student-error-banner {
+  grid-column: 1 / -1;
+  background-color: #faf4f4;
+  border: 1px solid #e4caca;
+  border-radius: var(--radius-md);
+  padding: 1.5rem;
+  text-align: center;
+  color: #7c4d4d;
+  line-height: 1.7;
+}
+
+.student-loading-banner {
+  grid-column: 1 / -1;
+  background-color: #f4f6f5;
+  border: 1px dashed var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.share-intro-box {
+  background-color: #f1f5f4;
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1.25rem;
+  font-size: 0.9rem;
+  color: var(--text-main);
+  line-height: 1.6;
+}
+
+.inline-field-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+.inline-field-row input {
+  flex: 1;
+}
+
+.radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.4rem;
+}
+
+.radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  background-color: #fbfbf9;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.radio-card input[type="radio"] {
+  width: auto;
+  margin-top: 0.25rem;
+}
+.radio-card p.form-help {
+  margin-top: 0.25rem;
+}
+
+.share-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.share-result-box {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  background-color: #f4f7f5;
+  border: 1px solid #cfddd4;
+  border-radius: var(--radius-md);
+}
+.share-result-box h4 {
+  margin-bottom: 1rem;
+  color: #3f5d4a;
+}
+
+.share-result-grid {
+  display: grid;
+  grid-template-columns: 1fr 200px;
+  gap: 1.25rem;
+  align-items: start;
+}
+@media (max-width: 700px) {
+  .share-result-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.code-pill {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  background-color: #e6ece9;
+  border: 1px solid #c9d6cf;
+  border-radius: 6px;
+  font-family: 'Outfit', monospace;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #384e43;
+}
+
+.share-qr-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  background-color: #ffffff;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+.share-qr-panel img {
+  display: block;
+  border-radius: 4px;
+}

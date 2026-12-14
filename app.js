@@ -287,6 +287,10 @@ const DEFAULT_ISSUES = [
   }
 ];
 
+// 預設後端代理網址（部署好 Cloudflare Worker 後，可將網址貼在這裡，
+// 這樣產生的學生網址就會很簡短，例如：https://你的帳號.github.io/hearing/?class=XXXX）
+const DEFAULT_BACKEND_URL = 'https://hearing-api-proxy.chienhuj.workers.dev';
+
 // 應用程式狀態變數
 let issues = [];
 let selectedIssue = null;
@@ -295,12 +299,30 @@ let currentStep = 'intro'; // 'intro', 'q1', 'q2', 'q3', 'end'
 let chatHistory = [];
 let apiKey = '';
 
+// 學生模式與後端代理狀態
+let isStudentMode = false;
+let studentClassId = '';
+let studentClassName = '';
+let activeBackendUrl = '';
+
 // ==========================================================================
-// 🚀 初始化與 LocalStorage 資料載入
+// 🚀 初始化與 LocalStorage / 學生模式資料載入
 // ==========================================================================
-document.addEventListener('DOMContentLoaded', () => {
-  initData();
+document.addEventListener('DOMContentLoaded', async () => {
   initDOM();
+
+  const params = new URLSearchParams(window.location.search);
+  const classIdParam = (params.get('class') || '').trim();
+  const apiParam = (params.get('api') || '').trim();
+
+  if (classIdParam) {
+    // 🎓 學生模式：鎖定教師設定、從後端載入課程、完全不接觸 API 金鑰
+    await enterStudentMode(classIdParam, apiParam);
+    return;
+  }
+
+  // 👩‍🏫 教師模式
+  initData();
   checkApiKeyStatus();
   
   // 嘗試還原先前對話狀態，若無則常規初始化議題列表
@@ -309,6 +331,74 @@ document.addEventListener('DOMContentLoaded', () => {
     renderIssues();
   }
 });
+
+// 進入學生模式：鎖定介面、向後端取得班級議題（不含金鑰）
+async function enterStudentMode(classId, apiParam) {
+  isStudentMode = true;
+  studentClassId = classId;
+  apiKey = ''; // 確保學生模式記憶體中絕無金鑰
+
+  // 鎖定 UI：隱藏「教師設定」按鈕與「請先設定 API 金鑰」警告橫幅
+  if (dom.btnOpenSettings) dom.btnOpenSettings.classList.add('hidden');
+  if (dom.apiStatusBadge) dom.apiStatusBadge.classList.add('hidden');
+  if (dom.studentClassBadge) {
+    dom.studentClassBadge.classList.remove('hidden');
+    dom.studentClassBadge.textContent = '🏫 載入班級中...';
+  }
+
+  // 解析後端代理網址（優先順序：網址 ?api= > 程式碼預設 > 本機紀錄）
+  activeBackendUrl = normalizeUrl(apiParam || DEFAULT_BACKEND_URL || localStorage.getItem('hearing_backend_url') || '');
+  if (!activeBackendUrl) {
+    showStudentLoadError('此學生網址缺少後端伺服器設定，請通知老師重新產生學生網址。');
+    return;
+  }
+
+  if (dom.issueGrid) {
+    dom.issueGrid.innerHTML = '<div class="student-loading-banner">⏳ 正在載入老師設定的公聽會課程，請稍候...</div>';
+  }
+
+  try {
+    const res = await fetch(`${activeBackendUrl}/api/class/${encodeURIComponent(classId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `無法載入班級設定（狀態碼 ${res.status}）`);
+    }
+    if (!Array.isArray(data.issues) || data.issues.length === 0) {
+      throw new Error('此班級尚未設定任何公聽會議題。');
+    }
+
+    issues = data.issues;
+    studentClassName = data.className || `班級 ${classId}`;
+    if (dom.studentClassBadge) {
+      dom.studentClassBadge.textContent = `🏫 ${studentClassName}`;
+    }
+    if (dom.issueNumInput) {
+      dom.issueNumInput.max = String(issues.length);
+    }
+
+    const restored = restoreChatState();
+    if (!restored) {
+      renderIssues();
+    }
+  } catch (err) {
+    console.error('載入班級設定失敗', err);
+    showStudentLoadError(`無法載入班級課程：${err.message}\n請向老師確認網址是否正確，或稍後重新整理試試看。`);
+  }
+}
+
+function showStudentLoadError(message) {
+  if (dom.studentClassBadge) {
+    dom.studentClassBadge.textContent = '⚠️ 班級載入失敗';
+  }
+  if (dom.issueGrid) {
+    const safeHtml = String(message).replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    dom.issueGrid.innerHTML = `<div class="student-error-banner"><strong>哎呀，找不到這堂課的設定</strong><br>${safeHtml}</div>`;
+  }
+}
+
+function normalizeUrl(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
+}
 
 // 初始化資料 (嘗試從 LocalStorage 載入，若無則使用預設)
 function initData() {
@@ -374,6 +464,7 @@ function initDOM() {
     nodeEnd: document.getElementById('step-node-end'),
     
     // 彈出視窗與教師控制台
+    studentClassBadge: document.getElementById('student-class-badge'),
     apiStatusBadge: document.getElementById('api-status-badge'),
     btnOpenSettings: document.getElementById('btn-open-settings'),
     btnCloseSettings: document.getElementById('btn-close-settings'),
@@ -381,6 +472,27 @@ function initDOM() {
     btnSaveSettings: document.getElementById('btn-save-settings'),
     btnCancelSettings: document.getElementById('btn-cancel-settings'),
     inputApiKey: document.getElementById('input-api-key'),
+
+    // 班級與學生網址分享
+    inputBackendUrl: document.getElementById('input-backend-url'),
+    btnTestBackend: document.getElementById('btn-test-backend'),
+    backendHealthMsg: document.getElementById('backend-health-msg'),
+    inputClassName: document.getElementById('input-class-name'),
+    keySourceRadios: document.querySelectorAll('input[name="key-source-mode"]'),
+    ownerTokenGroup: document.getElementById('owner-token-group'),
+    inputOwnerToken: document.getElementById('input-owner-token'),
+    btnPublishClass: document.getElementById('btn-publish-class'),
+    btnUpdateClass: document.getElementById('btn-update-class'),
+    btnNewClass: document.getElementById('btn-new-class'),
+    shareResultBox: document.getElementById('share-result-box'),
+    shareClassId: document.getElementById('share-class-id'),
+    shareStudentUrl: document.getElementById('share-student-url'),
+    btnCopyStudentUrl: document.getElementById('btn-copy-student-url'),
+    linkPreviewStudent: document.getElementById('link-preview-student'),
+    shareAdminToken: document.getElementById('share-admin-token'),
+    btnToggleAdminToken: document.getElementById('btn-toggle-admin-token'),
+    btnCopyAdminToken: document.getElementById('btn-copy-admin-token'),
+    shareQrImg: document.getElementById('share-qr-img'),
     
     // 教師控制台內部頁籤與編輯器
     tabBtns: document.querySelectorAll('.tab-btn'),
@@ -446,6 +558,38 @@ function initDOM() {
   dom.btnExportConfig.addEventListener('click', exportConfiguration);
   dom.inputImportFile.addEventListener('change', importConfiguration);
   dom.btnResetDefault.addEventListener('click', resetToDefaultSettings);
+
+  // 班級與學生網址分享事件
+  if (dom.btnTestBackend) {
+    dom.btnTestBackend.addEventListener('click', testBackendConnection);
+  }
+  if (dom.keySourceRadios && dom.keySourceRadios.length) {
+    dom.keySourceRadios.forEach(radio => {
+      radio.addEventListener('change', updateKeySourceUI);
+    });
+  }
+  if (dom.btnPublishClass) {
+    dom.btnPublishClass.addEventListener('click', () => publishOrUpdateClass(false));
+  }
+  if (dom.btnUpdateClass) {
+    dom.btnUpdateClass.addEventListener('click', () => publishOrUpdateClass(true));
+  }
+  if (dom.btnNewClass) {
+    dom.btnNewClass.addEventListener('click', resetPublishedClassUI);
+  }
+  if (dom.btnCopyStudentUrl) {
+    dom.btnCopyStudentUrl.addEventListener('click', () => copyToClipboard(dom.shareStudentUrl.value, dom.btnCopyStudentUrl));
+  }
+  if (dom.btnCopyAdminToken) {
+    dom.btnCopyAdminToken.addEventListener('click', () => copyToClipboard(dom.shareAdminToken.value, dom.btnCopyAdminToken));
+  }
+  if (dom.btnToggleAdminToken) {
+    dom.btnToggleAdminToken.addEventListener('click', () => {
+      const isPwd = dom.shareAdminToken.type === 'password';
+      dom.shareAdminToken.type = isPwd ? 'text' : 'password';
+      dom.btnToggleAdminToken.textContent = isPwd ? '隱藏' : '顯示';
+    });
+  }
 
   // 聊天室事件
   dom.btnSendMessage.addEventListener('click', handleUserSendMessage);
@@ -570,8 +714,8 @@ function getRoleGroupName(id) {
 function selectRole(role) {
   selectedRole = role;
   
-  // 檢查 API 金鑰是否填寫
-  if (!apiKey || apiKey.trim() === '') {
+  // 教師模式才需要檢查本機 API 金鑰；學生模式直接透過後端代理呼叫
+  if (!isStudentMode && (!apiKey || apiKey.trim() === '')) {
     alert("在開始之前，請先點擊右上角的「教師設定 ⚙️」輸入 Gemini API 金鑰喔！");
     openSettingsModal();
     return;
@@ -905,11 +1049,15 @@ function decidePass(step, reply, hasPass, hasStay) {
 // ==========================================================================
 
 function openSettingsModal() {
+  // 學生模式下完全禁止開啟教師控制台
+  if (isStudentMode) return;
+
   dom.settingsModal.classList.add('active');
   dom.inputApiKey.value = apiKey;
   
-  // 渲染左側議題編輯清單
+  // 渲染左側議題編輯清單與班級分享狀態
   renderEditorIssueList();
+  initShareTabUI();
 }
 
 function closeSettingsModal() {
@@ -1146,10 +1294,11 @@ function deleteIssueData() {
 // 💾 資料備份、還原與重設
 // ==========================================================================
 
-// 匯出 JSON 設定檔
+// 匯出 JSON 設定檔（預設不含 API 金鑰，避免教案交流時外洩金鑰）
 function exportConfiguration() {
   const config = {
-    apiKey: apiKey,
+    version: 2,
+    exportedAt: new Date().toISOString(),
     issues: issues
   };
 
@@ -1162,7 +1311,7 @@ function exportConfiguration() {
   downloadAnchorNode.remove();
 }
 
-// 匯入 JSON 設定檔
+// 匯入 JSON 設定檔（僅匯入議題與角色，自動忽略檔案中任何金鑰欄位）
 function importConfiguration(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -1175,16 +1324,15 @@ function importConfiguration(e) {
       if (config.issues && Array.isArray(config.issues)) {
         issues = config.issues;
         localStorage.setItem('hearing_issues', JSON.stringify(issues));
-        
-        if (config.apiKey) {
-          apiKey = config.apiKey;
-          localStorage.setItem('gemini_api_key', apiKey);
-          checkApiKeyStatus();
-        }
+
+        const hadEmbeddedKey = Boolean(config.apiKey && String(config.apiKey).trim());
 
         renderEditorIssueList();
         renderIssues();
-        alert("🎉 匯入教學包成功！已為您更新議題與角色設定。");
+        const securityNote = hadEmbeddedKey
+          ? "\n\n🛡️ 安全提醒：此檔案內含舊版 API 金鑰欄位，系統已自動忽略以保護金鑰安全。請使用您自己的 Gemini API 金鑰。"
+          : "";
+        alert(`🎉 匯入教學包成功！已為您更新議題與角色設定。${securityNote}`);
         closeSettingsModal();
       } else {
         alert("匯入失敗：JSON 格式不正確，找不到有效的議題列表。");
@@ -1216,6 +1364,12 @@ function resetToDefaultSettings() {
 // 💾 對話狀態暫存與自動還原 (避免重新整理消耗算力與丟失進度)
 // ==========================================================================
 
+function getChatStateKey() {
+  return isStudentMode && studentClassId
+    ? `hearing_chat_state_${studentClassId}`
+    : 'hearing_chat_state';
+}
+
 function saveChatState() {
   if (!selectedIssue || !selectedRole) return;
   const state = {
@@ -1224,15 +1378,15 @@ function saveChatState() {
     currentStep: currentStep,
     chatHistory: chatHistory
   };
-  localStorage.setItem('hearing_chat_state', JSON.stringify(state));
+  localStorage.setItem(getChatStateKey(), JSON.stringify(state));
 }
 
 function clearChatState() {
-  localStorage.removeItem('hearing_chat_state');
+  localStorage.removeItem(getChatStateKey());
 }
 
 function restoreChatState() {
-  const savedState = localStorage.getItem('hearing_chat_state');
+  const savedState = localStorage.getItem(getChatStateKey());
   if (!savedState) return false;
   
   try {
@@ -1348,8 +1502,23 @@ async function getModel() {
   return localStorage.getItem(MODEL_CACHE_KEY) || await detectBestModel();
 }
 
-// 呼叫 Gemini；若模型已被下架 (404)，自動清除快取、重新偵測並再試一次
+// 呼叫 Gemini：
+// - 學生模式：透過 Cloudflare Worker 後端代理 (/api/chat/:classId)，金鑰完全留在後端
+// - 教師模式：使用教師本機金鑰直接呼叫，若模型被下架 (404) 自動重挑模型再試一次
 async function callGemini(body, isRetry = false) {
+  if (isStudentMode) {
+    const res = await fetch(`${activeBackendUrl}/api/chat/${encodeURIComponent(studentClassId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `API 請求失敗，狀態碼: ${res.status}`);
+    }
+    return data;
+  }
+
   const model = await getModel();
   const res = await fetch(`${GEMINI_BASE}/models/${model}:generateContent?key=${apiKey.trim()}`, {
     method: 'POST',
@@ -1374,4 +1543,207 @@ async function callGemini(body, isRetry = false) {
   }
 
   return res.json();
+}
+
+// ==========================================================================
+// 🔗 教師班級發佈與學生專屬網址管理
+// ==========================================================================
+
+const PUBLISHED_CLASS_KEY = 'hearing_published_class';
+
+function getSavedPublishedClass() {
+  try {
+    const raw = localStorage.getItem(PUBLISHED_CLASS_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function initShareTabUI() {
+  if (!dom.inputBackendUrl) return;
+  const savedBackend = localStorage.getItem('hearing_backend_url') || DEFAULT_BACKEND_URL || '';
+  dom.inputBackendUrl.value = savedBackend;
+
+  const pub = getSavedPublishedClass();
+  if (pub && pub.classId) {
+    if (dom.inputClassName) dom.inputClassName.value = pub.className || '';
+    renderPublishedClassResult(pub);
+  } else {
+    if (dom.shareResultBox) dom.shareResultBox.classList.add('hidden');
+    if (dom.btnUpdateClass) dom.btnUpdateClass.classList.add('hidden');
+    if (dom.btnNewClass) dom.btnNewClass.classList.add('hidden');
+  }
+  updateKeySourceUI();
+}
+
+function updateKeySourceUI() {
+  if (!dom.keySourceRadios || !dom.ownerTokenGroup) return;
+  const selected = Array.from(dom.keySourceRadios).find(r => r.checked);
+  const mode = selected ? selected.value : 'teacher';
+  dom.ownerTokenGroup.classList.toggle('hidden', mode !== 'owner');
+}
+
+function getSelectedKeySourceMode() {
+  if (!dom.keySourceRadios) return 'teacher';
+  const selected = Array.from(dom.keySourceRadios).find(r => r.checked);
+  return selected ? selected.value : 'teacher';
+}
+
+async function testBackendConnection() {
+  const backendUrl = normalizeUrl(dom.inputBackendUrl.value);
+  if (!backendUrl) {
+    dom.backendHealthMsg.textContent = '⚠️ 請先輸入 Cloudflare Worker 網址。';
+    return;
+  }
+  localStorage.setItem('hearing_backend_url', backendUrl);
+  dom.backendHealthMsg.textContent = '⏳ 正在測試後端連線...';
+
+  try {
+    const res = await fetch(`${backendUrl}/api/health`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error('後端回應異常');
+
+    const checks = [
+      data.hasKV ? 'KV 正常' : '⚠️ 未綁定 HEARING_KV',
+      data.hasEncryption ? '加密金鑰已設定' : '⚠️ 未設定 ENCRYPTION_SECRET',
+      data.hasOwnerKey ? '站長金鑰已設定' : '未設定站長金鑰（僅一般老師模式）'
+    ];
+    dom.backendHealthMsg.textContent = `✅ 連線成功！（${checks.join(' / ')}）`;
+  } catch (err) {
+    dom.backendHealthMsg.textContent = `❌ 無法連線到後端：${err.message}`;
+  }
+}
+
+async function publishOrUpdateClass(isUpdate) {
+  const backendUrl = normalizeUrl(dom.inputBackendUrl.value || DEFAULT_BACKEND_URL);
+  if (!backendUrl) {
+    alert('請先填入「後端代理網址（Cloudflare Worker URL）」！');
+    return;
+  }
+  localStorage.setItem('hearing_backend_url', backendUrl);
+
+  const className = (dom.inputClassName.value || '').trim() || '環境議題公聽會';
+  const keyMode = getSelectedKeySourceMode();
+  const ownerToken = (dom.inputOwnerToken ? dom.inputOwnerToken.value : '').trim();
+  const currentApiKey = (dom.inputApiKey ? dom.inputApiKey.value : apiKey).trim();
+
+  // 先同步儲存老師輸入的本機金鑰（若採個人金鑰模式）
+  if (keyMode === 'teacher' && currentApiKey && currentApiKey !== apiKey) {
+    apiKey = currentApiKey;
+    localStorage.setItem('gemini_api_key', apiKey);
+    checkApiKeyStatus();
+  }
+
+  const payload = { className, issues };
+
+  if (keyMode === 'owner') {
+    if (!ownerToken && !isUpdate) {
+      alert('請輸入站長通行碼（OWNER_TOKEN）。');
+      return;
+    }
+    if (ownerToken) payload.ownerToken = ownerToken;
+  } else {
+    if ((!currentApiKey || currentApiKey.length <= 10) && !isUpdate) {
+      alert('請先在「🔑 Gemini API 金鑰」頁籤輸入您自己的 Gemini API 金鑰！');
+      return;
+    }
+    if (currentApiKey && currentApiKey.length > 10) {
+      payload.apiKey = currentApiKey;
+    }
+  }
+
+  const targetBtn = isUpdate ? dom.btnUpdateClass : dom.btnPublishClass;
+  const origLabel = targetBtn.textContent;
+  targetBtn.disabled = true;
+  targetBtn.textContent = isUpdate ? '⏳ 更新中...' : '⏳ 建立中...';
+
+  try {
+    let pub = getSavedPublishedClass();
+    let res;
+    if (isUpdate && pub && pub.classId && pub.adminToken) {
+      payload.adminToken = pub.adminToken;
+      res = await fetch(`${backendUrl}/api/class/${encodeURIComponent(pub.classId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } else {
+      res = await fetch(`${backendUrl}/api/class`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `請求失敗（狀態碼 ${res.status}）`);
+    }
+
+    const saved = isUpdate
+      ? { ...pub, className: data.className || className, backendUrl }
+      : { classId: data.classId, adminToken: data.adminToken, className: data.className || className, backendUrl };
+
+    localStorage.setItem(PUBLISHED_CLASS_KEY, JSON.stringify(saved));
+    renderPublishedClassResult(saved);
+    alert(isUpdate ? '✅ 班級課程設定已更新！原本的學生網址繼續有效。' : '🎉 學生專屬網址已產生！可以複製網址或投影 QR Code 給學生使用。');
+  } catch (err) {
+    alert(`操作失敗：${err.message}`);
+  } finally {
+    targetBtn.disabled = false;
+    targetBtn.textContent = origLabel;
+  }
+}
+
+function buildStudentUrl(classId, backendUrl) {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const params = new URLSearchParams();
+  params.set('class', classId);
+  // 若程式碼中尚未寫死預設後端，就把後端網址附在參數裡（裡面沒有金鑰，只有公開的 Worker 網址）
+  if (!DEFAULT_BACKEND_URL || normalizeUrl(DEFAULT_BACKEND_URL) !== normalizeUrl(backendUrl)) {
+    params.set('api', normalizeUrl(backendUrl));
+  }
+  return `${base}?${params.toString()}`;
+}
+
+function renderPublishedClassResult(pub) {
+  if (!dom.shareResultBox) return;
+  const studentUrl = buildStudentUrl(pub.classId, pub.backendUrl);
+
+  dom.shareResultBox.classList.remove('hidden');
+  dom.shareClassId.textContent = pub.classId;
+  dom.shareStudentUrl.value = studentUrl;
+  dom.linkPreviewStudent.href = studentUrl;
+  dom.shareAdminToken.value = pub.adminToken || '';
+
+  // 產生 QR Code
+  if (dom.shareQrImg) {
+    dom.shareQrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(studentUrl)}`;
+  }
+
+  if (dom.btnUpdateClass) dom.btnUpdateClass.classList.remove('hidden');
+  if (dom.btnNewClass) dom.btnNewClass.classList.remove('hidden');
+}
+
+function resetPublishedClassUI() {
+  if (!confirm('確定要建立一個全新的班級代碼嗎？（原本班級的學生網址仍可繼續使用，只是此瀏覽器將改為管理新班級）')) {
+    return;
+  }
+  localStorage.removeItem(PUBLISHED_CLASS_KEY);
+  if (dom.shareResultBox) dom.shareResultBox.classList.add('hidden');
+  if (dom.btnUpdateClass) dom.btnUpdateClass.classList.add('hidden');
+  if (dom.btnNewClass) dom.btnNewClass.classList.add('hidden');
+}
+
+async function copyToClipboard(text, btnEl) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    const orig = btnEl.textContent;
+    btnEl.textContent = '✅ 已複製';
+    setTimeout(() => { btnEl.textContent = orig; }, 1500);
+  } catch (_) {
+    prompt('請手動複製以下內容：', text);
+  }
 }
