@@ -1015,6 +1015,8 @@ ${contextBlock}
       dom.chatInput.value = last.parts[0].text;
     }
     if (currentStep === 'intro' && chatHistory.length === 0) {
+      if (dom.taskText) dom.taskText.textContent = 'AI 伺服器暫時忙碌中，請點左側「🔄 重新開始此角色」再試一次。';
+      if (dom.hintText) dom.hintText.textContent = '這通常是 Google AI 尖峰時段短暫壅塞，等幾秒再點重新開始即可喔！';
       appendMessage('bot', '👉 請按左側「🔄 重新開始此角色」再試一次。');
     } else {
       dom.chatInput.disabled = false;
@@ -1515,16 +1517,28 @@ async function getModel() {
 // - 教師模式：使用教師本機金鑰直接呼叫，若模型被下架 (404) 自動重挑模型再試一次
 async function callGemini(body, isRetry = false) {
   if (isStudentMode) {
-    const res = await fetch(`${activeBackendUrl}/api/chat/${encodeURIComponent(studentClassId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || `API 請求失敗，狀態碼: ${res.status}`);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 35000) : null;
+    try {
+      const res = await fetch(`${activeBackendUrl}/api/chat/${encodeURIComponent(studentClassId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `API 請求失敗，狀態碼: ${res.status}`);
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('等待 AI 回應超過 35 秒，請按「🔄 重新開始此角色」或重新發送一次。');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return data;
   }
 
   const model = await getModel();
